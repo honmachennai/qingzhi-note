@@ -14,6 +14,7 @@ import {
   type Firestore,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
+import { getStrings } from './i18n';
 
 const app = initializeApp(firebaseConfig);
 
@@ -127,6 +128,7 @@ export interface SignInOutcome {
 }
 
 export async function signInWithGoogle(): Promise<SignInOutcome> {
+  const s = getStrings();
   if (normalizeLocalhostIfNeeded()) {
     return { user: null, needsExternalWindow: false, errorMessage: null };
   }
@@ -135,7 +137,7 @@ export async function signInWithGoogle(): Promise<SignInOutcome> {
     return {
       user: null,
       needsExternalWindow: false,
-      errorMessage: '现在平板没有联网，首次登录需要连一下网；登录过一次后，以后断网也能正常离线保存。',
+      errorMessage: s.authOfflineError,
     };
   }
 
@@ -157,8 +159,8 @@ export async function signInWithGoogle(): Promise<SignInOutcome> {
     if (POPUP_FALLBACK_CODES.has(code) || isEmbeddedPreview()) {
       const msg =
         code === 'auth/unauthorized-domain'
-          ? '登录服务刚开通，请稍等半分钟后刷新页面，或点下方按钮在新窗口打开登录。'
-          : '当前窗口拦住了登录弹窗，请点下方按钮在新窗口打开后登录。';
+          ? s.authDomainPropagating
+          : s.authPopupBlocked;
       return {
         user: null,
         needsExternalWindow: true,
@@ -169,7 +171,7 @@ export async function signInWithGoogle(): Promise<SignInOutcome> {
     return {
       user: null,
       needsExternalWindow: false,
-      errorMessage: '登录没有完成，请再试一次。',
+      errorMessage: s.authFailed,
     };
   }
 }

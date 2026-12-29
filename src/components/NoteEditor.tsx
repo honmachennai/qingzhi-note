@@ -22,6 +22,7 @@ import {
   Infinity as InfinityIcon,
   WifiOff,
   MoreHorizontal,
+  Globe,
 } from 'lucide-react';
 import {
   createBlankPage,
@@ -38,6 +39,7 @@ import {
   type PaperStyle,
   type ThemeMode,
 } from '../types';
+import { useI18n } from '../i18n';
 import { listCustomTemplates, type StoredAssetRecord } from '../utils/assetStore';
 import {
   exportAnnotatedPdf,
@@ -63,21 +65,6 @@ interface NoteEditorProps {
   onBackToList: () => void;
 }
 
-const TEMPLATE_OPTIONS: { value: PaperStyle; label: string; desc: string }[] = [
-  { value: 'lined', label: '横线纸', desc: '经典横线' },
-  { value: 'grid', label: '方格纸', desc: '画图对齐' },
-  { value: 'dotted', label: '点阵纸', desc: '清爽手账' },
-  { value: 'cornell', label: '康奈尔纸', desc: '学习总结' },
-  { value: 'blank', label: '空白纸', desc: '自由涂画' },
-];
-
-const MODE_OPTIONS: { value: EditorMode; label: string; icon: React.ReactNode }[] = [
-  { value: 'mixed', label: '文字+手写', icon: <Layers size={15} /> },
-  { value: 'text', label: '专注打字', icon: <FileText size={15} /> },
-  { value: 'draw', label: '分页手写', icon: <PenTool size={15} /> },
-  { value: 'whiteboard', label: '无限白板', icon: <InfinityIcon size={15} /> },
-];
-
 export const NoteEditor: React.FC<NoteEditorProps> = ({
   draft,
   isExistingNote,
@@ -92,6 +79,32 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
   onToggleFocusMode,
   onBackToList,
 }) => {
+  const { t, toggleLocale } = useI18n();
+
+  const templateOptions: { value: PaperStyle; label: string; desc: string }[] = [
+    { value: 'lined', label: t.tplLined, desc: t.tplLinedDesc },
+    { value: 'grid', label: t.tplGrid, desc: t.tplGridDesc },
+    { value: 'dotted', label: t.tplDotted, desc: t.tplDottedDesc },
+    { value: 'cornell', label: t.tplCornell, desc: t.tplCornellDesc },
+    { value: 'blank', label: t.tplBlank, desc: t.tplBlankDesc },
+  ];
+
+  const paperColorLabelMap: Record<string, string> = {
+    auto: t.paperColorAuto,
+    pure: t.paperColorPure,
+    snow: t.paperColorSnow,
+    cream: t.paperColorCream,
+    sage: t.paperColorSage,
+    mist: t.paperColorMist,
+  };
+
+  const modeOptions: { value: EditorMode; label: string; icon: React.ReactNode }[] = [
+    { value: 'mixed', label: t.modeMixed, icon: <Layers size={15} /> },
+    { value: 'text', label: t.modeText, icon: <FileText size={15} /> },
+    { value: 'draw', label: t.modeDraw, icon: <PenTool size={15} /> },
+    { value: 'whiteboard', label: t.modeWhiteboard, icon: <InfinityIcon size={15} /> },
+  ];
+
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [confirmDeletePage, setConfirmDeletePage] = useState(false);
   const [templateMenuOpen, setTemplateMenuOpen] = useState(false);
@@ -184,7 +197,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    setBusyMessage('正在制作你的专属纸张模板…');
+    setBusyMessage(t.busyMakingTemplate);
     setEditorNotice(null);
     try {
       const { assetId, logicalHeight } = await importImageAsset(file, 'template');
@@ -200,9 +213,9 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
         'custom'
       );
       setTemplateMenuOpen(false);
-      setEditorNotice('已换上你的自选纸张模板，以后新建页面也能直接套用！');
+      setEditorNotice(t.noticeTemplateApplied);
     } catch (err: unknown) {
-      setEditorNotice(err instanceof Error ? err.message : '导入模板图片失败，请换一张图再试。');
+      setEditorNotice(err instanceof Error ? err.message : t.noticeTemplateFailed);
     } finally {
       setBusyMessage(null);
     }
@@ -210,7 +223,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
 
   const handleAddBlankPageAfter = () => {
     if (safePages.length >= MAX_PAGES_PER_NOTE) {
-      setEditorNotice(`一本笔记最多放 ${MAX_PAGES_PER_NOTE} 页，可以新建一本继续写哦。`);
+      setEditorNotice(t.noticeMaxPages(MAX_PAGES_PER_NOTE));
       return;
     }
     const baseStyle: PaperStyle = currentPage.pdfDocId ? 'lined' : currentPage.paperStyle;
@@ -248,11 +261,11 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
     e.target.value = '';
     if (!file) return;
 
-    setBusyMessage('正在打开电子讲义…');
+    setBusyMessage(t.busyOpeningPdf);
     setEditorNotice(null);
     try {
       const result = await importPdfFileToPages(file, (cur, total) => {
-        setBusyMessage(`正在导入讲义第 ${cur} / ${total} 页…`);
+        setBusyMessage(t.busyImportingPdfPage(cur, total));
       });
 
       const isSinglePristineBlank =
@@ -270,7 +283,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
         const room = Math.max(0, MAX_PAGES_PER_NOTE - safePages.length);
         const toInsert = result.pages.slice(0, room);
         if (toInsert.length === 0) {
-          setEditorNotice(`这本笔记已经满 ${MAX_PAGES_PER_NOTE} 页啦，请先新建一本再导入新讲义。`);
+          setEditorNotice(t.noticeMaxPagesImport(MAX_PAGES_PER_NOTE));
           return;
         }
         const insertAt = safeIndex + 1;
@@ -295,14 +308,14 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
 
       setEditorNotice(
         result.truncated
-          ? `已导入前 ${result.pages.length} 页（原文档共 ${result.totalSourcePages} 页），可以直接拿笔在上面画重点和批注啦！`
-          : `已成功导入 ${result.pages.length} 页讲义！可以直接拿笔批注，写完点顶部导出就能带走。`
+          ? t.noticePdfTruncated(result.pages.length, result.totalSourcePages)
+          : t.noticePdfImported(result.pages.length)
       );
     } catch (err: unknown) {
       setEditorNotice(
         err instanceof Error
-          ? `导入文档时遇到问题：${err.message}`
-          : '没能打开这个文档，请确认文件没有加密损坏。'
+          ? t.noticePdfFailedPrefix(err.message)
+          : t.noticePdfFailedGeneric
       );
     } finally {
       setBusyMessage(null);
@@ -315,11 +328,11 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
     if (!file) return;
 
     if (safePages.length >= MAX_PAGES_PER_NOTE) {
-      setEditorNotice(`这本笔记已经满 ${MAX_PAGES_PER_NOTE} 页啦，可以新建一本继续放。`);
+      setEditorNotice(t.noticeMaxPagesPhoto(MAX_PAGES_PER_NOTE));
       return;
     }
 
-    setBusyMessage('正在插入图片页…');
+    setBusyMessage(t.busyInsertingPhoto);
     setEditorNotice(null);
     try {
       const { assetId, logicalHeight, name } = await importImageAsset(file, 'page-bg');
@@ -352,25 +365,25 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
           activePageIndex: insertAt,
         });
       }
-      setEditorNotice('图片页已插好，现在可以直接在图片上圈画和写字啦！');
+      setEditorNotice(t.noticePhotoInserted);
     } catch (err: unknown) {
-      setEditorNotice(err instanceof Error ? err.message : '插入图片失败，请再试一次。');
+      setEditorNotice(err instanceof Error ? err.message : t.noticePhotoFailed);
     } finally {
       setBusyMessage(null);
     }
   };
 
   const handleRelinkPdf = async (file: File, pdfDocId: string) => {
-    setBusyMessage('正在重新对齐讲义底图…');
+    setBusyMessage(t.busyRelinkingPdf);
     setEditorNotice(null);
     try {
       const refreshedPages = await relinkPdfForPages(file, pdfDocId, safePages, (cur, total) => {
-        setBusyMessage(`正在对齐第 ${cur} / ${total} 页…`);
+        setBusyMessage(t.busyRelinkingPage(cur, total));
       });
       onChangeDraft({ pages: refreshedPages });
-      setEditorNotice('讲义底图已经重新对齐回来啦！');
+      setEditorNotice(t.noticeRelinkSuccess);
     } catch {
-      setEditorNotice('对齐原讲义没有成功，请确认选的是原来那份文件。');
+      setEditorNotice(t.noticeRelinkFailed);
     } finally {
       setBusyMessage(null);
     }
@@ -378,39 +391,39 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
 
   const handleExportPdf = async () => {
     if (busyMessage) return;
-    setBusyMessage('正在生成带批注的整本电子文档…');
+    setBusyMessage(t.busyExportingPdf);
     setEditorNotice(null);
     try {
       const res = await exportAnnotatedPdf(
-        draft.title || '轻纸本笔记',
+        draft.title || t.defaultPdfName,
         safePages,
         theme,
         (cur, total) => {
-          setBusyMessage(`正在整理第 ${cur} / ${total} 页…`);
+          setBusyMessage(t.busyExportingPage(cur, total));
         }
       );
       if (res === 'shared') {
-        setEditorNotice('已打开平板分享窗口，选“存储到文件 → iCloud 云盘”就能永久保存啦！');
+        setEditorNotice(t.noticePdfShared);
       } else if (res === 'downloaded') {
-        setEditorNotice('整本带批注的电子文档已经下载好啦！');
+        setEditorNotice(t.noticePdfDownloaded);
       }
     } catch {
-      setEditorNotice('导出电子文档时遇到一点小问题，请再试一次。');
+      setEditorNotice(t.noticePdfExportFailed);
     } finally {
       setBusyMessage(null);
     }
   };
 
   const handleExportText = () => {
-    const title = draft.title.trim() || '未命名笔记';
+    const title = draft.title.trim() || t.untitledNote;
     const lines: string[] = [title, ''];
     if (draft.content.trim()) {
       lines.push(draft.content.trim(), '');
     }
     if (draft.checklist.length > 0) {
-      lines.push('待办清单：');
+      lines.push(t.txtChecklistHeader);
       for (const item of draft.checklist) {
-        lines.push(`${item.done ? '[已完成]' : '[未完成]'} ${item.text}`);
+        lines.push(`${item.done ? t.txtDoneTag : t.txtTodoTag} ${item.text}`);
       }
       lines.push('');
     }
@@ -424,14 +437,14 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
   };
 
   return (
-    <main className={`editor-pane paper-${currentPage.paperStyle}`} aria-label="笔记编辑区">
+    <main className={`editor-pane paper-${currentPage.paperStyle}`} aria-label={t.editorAria}>
       <header className="editor-toolbar">
         <div className="toolbar-left">
           <button
             type="button"
             className="icon-btn back-list-btn"
             onClick={onBackToList}
-            aria-label="返回笔记列表"
+            aria-label={t.backToList}
           >
             <ChevronLeft size={20} />
           </button>
@@ -440,8 +453,8 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
             type="button"
             className="icon-btn desktop-focus-btn"
             onClick={onToggleFocusMode}
-            title={focusMode ? '显示侧边栏' : '全屏专注书写'}
-            aria-label={focusMode ? '显示侧边栏' : '全屏专注书写'}
+            title={focusMode ? t.showSidebar : t.focusWriting}
+            aria-label={focusMode ? t.showSidebar : t.focusWriting}
           >
             {focusMode ? <Minimize2 size={18} /> : <Maximize2 size={18} />}
           </button>
@@ -455,9 +468,9 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
               className="notebook-select"
               value={draft.notebookId}
               onChange={(e) => onChangeDraft({ notebookId: e.target.value })}
-              aria-label="选择所属笔记本"
+              aria-label={t.selectNotebookAria}
             >
-              <option value="">随手记</option>
+              <option value="">{t.quickNotes}</option>
               {notebooks.map((nb) => (
                 <option key={nb.id} value={nb.id}>
                   {nb.name}
@@ -467,8 +480,8 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
           </div>
         </div>
 
-        <div className="mode-segmented" role="group" aria-label="书写模式">
-          {MODE_OPTIONS.map((opt) => (
+        <div className="mode-segmented" role="group" aria-label={t.writingModeAria}>
+          {modeOptions.map((opt) => (
             <button
               key={opt.value}
               type="button"
@@ -490,18 +503,18 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
                 setTemplateMenuOpen((v) => !v);
                 setMoreMenuOpen(false);
               }}
-              title="切换康奈尔、横线、方格、纸色或导入自定义纸张模板"
+              title={t.paperTemplateTitle}
             >
               <LayoutTemplate size={15} />
-              <span>纸张模板</span>
+              <span>{t.paperTemplateBtn}</span>
             </button>
 
             {templateMenuOpen && (
-              <div className="template-popover" role="dialog" aria-label="纸张模板与底色">
+              <div className="template-popover" role="dialog" aria-label={t.paperPopoverAria}>
                 <div className="popover-section">
-                  <div className="popover-title">选择纸张模板</div>
+                  <div className="popover-title">{t.choosePaperTemplate}</div>
                   <div className="template-grid">
-                    {TEMPLATE_OPTIONS.map((tpl) => (
+                    {templateOptions.map((tpl) => (
                       <button
                         key={tpl.value}
                         type="button"
@@ -521,7 +534,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
                 </div>
 
                 <div className="popover-section">
-                  <div className="popover-title">选择纸张底色</div>
+                  <div className="popover-title">{t.choosePaperColor}</div>
                   <div className="paper-color-row">
                     {PAPER_COLORS.map((c) => (
                       <button
@@ -540,7 +553,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
                               'linear-gradient(135deg, #fbf9f4 50%, #262521 50%)',
                           }}
                         />
-                        <span>{c.label}</span>
+                        <span>{paperColorLabelMap[c.id] || c.label}</span>
                       </button>
                     ))}
                   </div>
@@ -548,14 +561,14 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
 
                 <div className="popover-section">
                   <div className="popover-title-row">
-                    <span className="popover-title">导入自己的纸张图片模板</span>
+                    <span className="popover-title">{t.importCustomTplTitle}</span>
                     <button
                       type="button"
                       className="text-action-btn"
                       onClick={() => customTemplateInputRef.current?.click()}
                     >
                       <ImagePlus size={14} />
-                      <span>上传图片</span>
+                      <span>{t.uploadImage}</span>
                     </button>
                   </div>
                   {customTemplates.length > 0 && (
@@ -569,7 +582,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
                           }`}
                           onClick={() => handleApplyCustomTemplate(tpl.id)}
                         >
-                          {tpl.name || '自选模板'}
+                          {tpl.name || t.customTplFallback}
                         </button>
                       ))}
                     </div>
@@ -584,10 +597,10 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
             className="toolbar-chip-btn"
             onClick={() => void handleExportPdf()}
             disabled={Boolean(busyMessage)}
-            title="把所有页面和手写批注一起导出为电子文档"
+            title={t.exportPdfTitle}
           >
             <BookCopy size={15} />
-            <span>导出文档</span>
+            <span>{t.exportPdfBtn}</span>
           </button>
 
           <div className="more-menu-anchor">
@@ -599,14 +612,26 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
                 setTemplateMenuOpen(false);
                 setConfirmDelete(false);
               }}
-              title="更多操作（置顶、导出文字、打印、删除）"
-              aria-label="更多操作"
+              title={t.moreActionsTitle}
+              aria-label={t.moreActionsAria}
             >
               <MoreHorizontal size={19} />
             </button>
 
             {moreMenuOpen && (
               <div className="more-popover" role="menu">
+                <button
+                  type="button"
+                  className="more-menu-item"
+                  onClick={() => {
+                    toggleLocale();
+                    setMoreMenuOpen(false);
+                  }}
+                >
+                  <Globe size={16} />
+                  <span>{t.switchLangMenu}</span>
+                </button>
+                <div className="more-menu-divider" />
                 <button
                   type="button"
                   className={`more-menu-item ${draft.pinned ? 'pinned' : ''}`}
@@ -616,7 +641,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
                   }}
                 >
                   <Star size={16} fill={draft.pinned ? 'currentColor' : 'none'} />
-                  <span>{draft.pinned ? '取消置顶' : '置顶这篇笔记'}</span>
+                  <span>{draft.pinned ? t.unpinNote : t.pinNote}</span>
                 </button>
                 <button
                   type="button"
@@ -627,7 +652,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
                   }}
                 >
                   <Download size={16} />
-                  <span>导出纯文字稿</span>
+                  <span>{t.exportPlainText}</span>
                 </button>
                 <button
                   type="button"
@@ -638,7 +663,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
                   }}
                 >
                   <Printer size={16} />
-                  <span>打印本页</span>
+                  <span>{t.printPage}</span>
                 </button>
                 {isExistingNote && (
                   <>
@@ -654,7 +679,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
                         }}
                       >
                         <Trash2 size={16} />
-                        <span>再次点击确认删除</span>
+                        <span>{t.confirmDeleteNote}</span>
                       </button>
                     ) : (
                       <button
@@ -663,7 +688,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
                         onClick={() => setConfirmDelete(true)}
                       >
                         <Trash2 size={16} />
-                        <span>删除这篇笔记</span>
+                        <span>{t.deleteNote}</span>
                       </button>
                     )}
                   </>
@@ -687,27 +712,27 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
             {saveStatus === 'saving' ? (
               <>
                 <Loader2 size={15} className="spin" />
-                <span>保存中</span>
+                <span>{t.saving}</span>
               </>
             ) : !isSignedIn ? (
               <>
                 <Save size={15} />
-                <span>登录并保存</span>
+                <span>{t.signInAndSave}</span>
               </>
             ) : saveStatus === 'offline-saved' ? (
               <>
                 <WifiOff size={15} />
-                <span>已离线存好</span>
+                <span>{t.savedOffline}</span>
               </>
             ) : saveStatus === 'saved' ? (
               <>
                 <Check size={15} />
-                <span>已保存</span>
+                <span>{t.saved}</span>
               </>
             ) : (
               <>
                 <Save size={15} />
-                <span>保存</span>
+                <span>{t.save}</span>
               </>
             )}
           </button>
@@ -752,7 +777,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
                 className="ghost-small-btn"
                 onClick={() => setEditorNotice(null)}
               >
-                知道了
+                {t.gotIt}
               </button>
             </>
           )}
@@ -777,14 +802,14 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
                 onChange={(e) => onChangeDraft({ title: e.target.value })}
                 placeholder={
                   draft.mode === 'whiteboard'
-                    ? '给这张无限白板起个名字…'
-                    : '给这一本笔记起个标题…'
+                    ? t.whiteboardTitlePlaceholder
+                    : t.noteTitlePlaceholder
                 }
               />
               {draft.pinned && (
                 <span className="pinned-badge-inline">
                   <Star size={12} fill="currentColor" />
-                  <span>已置顶</span>
+                  <span>{t.pinnedBadge}</span>
                 </span>
               )}
             </div>
@@ -797,7 +822,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
                   value={draft.content}
                   maxLength={MAX_NOTE_CONTENT_LEN}
                   onChange={(e) => onChangeDraft({ content: e.target.value })}
-                  placeholder="想到什么就写下来，哪怕只有几个零碎词也没关系…"
+                  placeholder={t.bodyPlaceholder}
                 />
                 <ChecklistPanel
                   items={draft.checklist}
@@ -819,7 +844,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
 
           {(draft.mode === 'mixed' || draft.mode === 'draw') && (
             <>
-              <div className="page-strip-bar" aria-label="多页翻页与导入工具栏">
+              <div className="page-strip-bar" aria-label={t.pageBarAria}>
                 <div className="page-nav-group">
                   <button
                     type="button"
@@ -828,11 +853,11 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
                     onClick={() => onChangeDraft({ activePageIndex: safeIndex - 1 })}
                   >
                     <ChevronLeft size={16} />
-                    <span>上一页</span>
+                    <span>{t.prevPage}</span>
                   </button>
 
                   <span className="page-indicator">
-                    第 <strong>{safeIndex + 1}</strong> / {safePages.length} 页
+                    {t.pageCounter(safeIndex + 1, safePages.length)}
                     {currentPage.label ? ` · ${currentPage.label}` : ''}
                   </span>
 
@@ -842,7 +867,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
                     disabled={safeIndex >= safePages.length - 1}
                     onClick={() => onChangeDraft({ activePageIndex: safeIndex + 1 })}
                   >
-                    <span>下一页</span>
+                    <span>{t.nextPage}</span>
                     <ChevronRight size={16} />
                   </button>
                 </div>
@@ -853,10 +878,10 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
                     className="page-action-pill"
                     disabled={Boolean(busyMessage)}
                     onClick={() => pdfInputRef.current?.click()}
-                    title="导入平板或云盘里的电子讲义直接批注"
+                    title={t.importPdfTitle}
                   >
                     <FileUp size={15} />
-                    <span>导入讲义</span>
+                    <span>{t.importPdfBtn}</span>
                   </button>
 
                   <button
@@ -864,10 +889,10 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
                     className="page-action-pill"
                     disabled={Boolean(busyMessage)}
                     onClick={() => photoPageInputRef.current?.click()}
-                    title="插入一张图片，在图片上圈画批注"
+                    title={t.addPhotoTitle}
                   >
                     <ImagePlus size={15} />
-                    <span>插图页</span>
+                    <span>{t.addPhotoBtn}</span>
                   </button>
 
                   <button
@@ -875,10 +900,10 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
                     className="page-action-pill accent"
                     disabled={Boolean(busyMessage) || safePages.length >= MAX_PAGES_PER_NOTE}
                     onClick={handleAddBlankPageAfter}
-                    title="在当前页后面插入一张新纸"
+                    title={t.addPageTitle}
                   >
                     <Plus size={15} />
-                    <span>加一页</span>
+                    <span>{t.addPageBtn}</span>
                   </button>
 
                   {safePages.length > 1 &&
@@ -888,14 +913,14 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
                         className="danger-pill-btn"
                         onClick={handleDeleteCurrentPage}
                       >
-                        确认删这页
+                        {t.confirmDeletePage}
                       </button>
                     ) : (
                       <button
                         type="button"
                         className="icon-btn"
-                        title="删掉当前这一页"
-                        aria-label="删掉当前页"
+                        title={t.deletePageTitle}
+                        aria-label={t.deletePageAria}
                         onClick={() => setConfirmDeletePage(true)}
                       >
                         <Trash2 size={16} />
@@ -905,7 +930,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
               </div>
 
               {safePages.length > 1 && (
-                <div className="page-jump-strip" aria-label="快速跳页">
+                <div className="page-jump-strip" aria-label={t.pageJumpAria}>
                   {safePages.map((p, idx) => (
                     <button
                       key={p.id}
@@ -913,7 +938,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
                       className={`page-pill ${idx === safeIndex ? 'active' : ''}`}
                       onClick={() => onChangeDraft({ activePageIndex: idx })}
                     >
-                      <span>第 {idx + 1} 页</span>
+                      <span>{t.pagePill(idx + 1)}</span>
                       {p.strokes.length > 0 && <i className="ink-dot" />}
                     </button>
                   ))}

@@ -25,6 +25,7 @@ import {
   ChevronRight,
   ChevronDown,
   Pencil,
+  Globe,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import {
@@ -37,6 +38,7 @@ import {
   type NotebookIcon,
   type ThemeMode,
 } from '../types';
+import { useI18n } from '../i18n';
 
 export type FilterKey =
   | { type: 'all' }
@@ -122,6 +124,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onSignOut,
   closeMobileDrawer,
 }) => {
+  const { t, toggleLocale } = useI18n();
+
   // Expand/collapse folder state (all folders default expanded)
   const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(() => new Set());
 
@@ -335,7 +339,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             type="button"
             className="icon-tiny-btn"
             onClick={() => void handleRenameNbSubmit(nb.id)}
-            aria-label="保存新名字"
+            aria-label={t.saveNewName}
           >
             <Check size={14} />
           </button>
@@ -343,7 +347,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             type="button"
             className="icon-tiny-btn"
             onClick={() => setEditingNbId(null)}
-            aria-label="取消改名"
+            aria-label={t.cancelRename}
           >
             <X size={14} />
           </button>
@@ -379,13 +383,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   await onDeleteNotebook(nb.id);
                 }}
               >
-                删
+                {t.deleteShort}
               </button>
               <button
                 type="button"
                 className="icon-tiny-btn"
                 onClick={() => setConfirmDeleteNbId(null)}
-                aria-label="取消删除"
+                aria-label={t.cancelDelete}
               >
                 <X size={13} />
               </button>
@@ -396,8 +400,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <button
                   type="button"
                   className="icon-tiny-btn"
-                  title="移到其他文件夹"
-                  aria-label="移到其他文件夹"
+                  title={t.moveToFolder}
+                  aria-label={t.moveToFolder}
                   onClick={() => {
                     setMovingNbId(isMoving ? null : nb.id);
                     setConfirmDeleteNbId(null);
@@ -409,8 +413,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <button
                 type="button"
                 className="icon-tiny-btn"
-                title="改名字"
-                aria-label="改名字"
+                title={t.rename}
+                aria-label={t.rename}
                 onClick={() => {
                   setEditingNbId(nb.id);
                   setEditingNbName(nb.name);
@@ -423,8 +427,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <button
                 type="button"
                 className="icon-tiny-btn"
-                title="删除笔记本（里面的笔记会保留）"
-                aria-label="删除笔记本"
+                title={t.deleteNotebookTitle}
+                aria-label={t.deleteNotebookAria}
                 onClick={() => {
                   setConfirmDeleteNbId(nb.id);
                   setMovingNbId(null);
@@ -438,7 +442,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         {isMoving && (
           <div className="move-folder-bar" style={{ marginLeft: `${depth * 14 + 12}px` }}>
-            <span className="move-label">放进：</span>
+            <span className="move-label">{t.moveIntoPrefix}</span>
             <select
               className="move-folder-select"
               value={nb.folderId || ''}
@@ -447,9 +451,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 setMovingNbId(null);
                 await onMoveNotebook(nb.id, targetFolderId);
               }}
-              aria-label="选择目标文件夹"
+              aria-label={t.chooseTargetFolder}
             >
-              <option value="">最外层（不放文件夹）</option>
+              <option value="">{t.topLevelNoFolder}</option>
               {folderOptions.map((opt) => (
                 <option key={opt.id} value={opt.id}>
                   {opt.label}
@@ -460,7 +464,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               type="button"
               className="icon-tiny-btn"
               onClick={() => setMovingNbId(null)}
-              aria-label="关闭移动"
+              aria-label={t.closeMove}
             >
               <X size={13} />
             </button>
@@ -505,7 +509,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               type="button"
               className="icon-tiny-btn"
               onClick={() => void handleRenameFolderSubmit(folder.id)}
-              aria-label="保存文件夹名称"
+              aria-label={t.saveFolderName}
             >
               <Check size={14} />
             </button>
@@ -513,7 +517,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               type="button"
               className="icon-tiny-btn"
               onClick={() => setEditingFolderId(null)}
-              aria-label="取消改名"
+              aria-label={t.cancelRename}
             >
               <X size={14} />
             </button>
@@ -527,7 +531,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               type="button"
               className="folder-chevron"
               onClick={() => toggleFolderExpanded(folder.id)}
-              aria-label={isExpanded ? '折叠文件夹' : '展开文件夹'}
+              aria-label={isExpanded ? t.collapseFolder : t.expandFolder}
             >
               {isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
             </button>
@@ -554,13 +558,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     await onDeleteFolder(folder.id);
                   }}
                 >
-                  删
+                  {t.deleteShort}
                 </button>
                 <button
                   type="button"
                   className="icon-tiny-btn"
                   onClick={() => setConfirmDeleteFolderId(null)}
-                  aria-label="取消删除"
+                  aria-label={t.cancelDelete}
                 >
                   <X size={13} />
                 </button>
@@ -570,8 +574,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <button
                   type="button"
                   className="icon-tiny-btn"
-                  title="在这个文件夹里新建笔记本"
-                  aria-label="在此新建笔记本"
+                  title={t.newNotebookInFolderTitle}
+                  aria-label={t.newNotebookInFolderAria}
                   onClick={() => openCreateNotebook(folder.id)}
                 >
                   <Plus size={13} />
@@ -580,8 +584,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   <button
                     type="button"
                     className="icon-tiny-btn"
-                    title="新建子文件夹"
-                    aria-label="新建子文件夹"
+                    title={t.newSubfolder}
+                    aria-label={t.newSubfolder}
                     onClick={() => openCreateFolder(folder.id)}
                   >
                     <FolderPlus size={13} />
@@ -590,8 +594,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <button
                   type="button"
                   className="icon-tiny-btn"
-                  title="重命名文件夹"
-                  aria-label="重命名文件夹"
+                  title={t.renameFolder}
+                  aria-label={t.renameFolder}
                   onClick={() => {
                     setEditingFolderId(folder.id);
                     setEditingFolderName(folder.name);
@@ -603,8 +607,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <button
                   type="button"
                   className="icon-tiny-btn"
-                  title="删除文件夹（里面的笔记本和笔记都会安全保留）"
-                  aria-label="删除文件夹"
+                  title={t.deleteFolderTitle}
+                  aria-label={t.deleteFolderAria}
                   onClick={() => setConfirmDeleteFolderId(folder.id)}
                 >
                   <Trash2 size={13} />
@@ -623,7 +627,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 className="empty-folder-hint"
                 style={{ paddingLeft: `${(depth + 1) * 14 + 24}px` }}
               >
-                空文件夹，点右侧 + 可放本子
+                {t.emptyFolderHint}
               </div>
             )}
           </div>
@@ -636,25 +640,35 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const rootNotebooks = notebooksByFolder.get('') || [];
 
   return (
-    <aside className="sidebar" aria-label="文件夹与笔记本导航">
+    <aside className="sidebar" aria-label={t.sidebarAria}>
       <div className="sidebar-brand">
         <div className="brand-mark" aria-hidden="true">
           <BookOpen size={19} />
         </div>
         <div className="brand-text">
-          <h1>轻纸本</h1>
-          <span>免费好用 · 无订阅</span>
+          <h1>{t.appName}</h1>
+          <span>{t.appTagline}</span>
         </div>
+        <button
+          type="button"
+          className="lang-toggle-pill"
+          onClick={toggleLocale}
+          title={t.switchLangLabel}
+          aria-label={t.switchLangLabel}
+        >
+          <Globe size={13} />
+          <span>{t.switchLangShort}</span>
+        </button>
       </div>
 
-      <nav className="nav-section" aria-label="快捷分类">
+      <nav className="nav-section" aria-label={t.quickFiltersAria}>
         <button
           type="button"
           className={`nav-item ${activeFilter.type === 'all' ? 'active' : ''}`}
           onClick={() => handleSelect({ type: 'all' })}
         >
           <BookOpen size={16} />
-          <span className="nav-label">全部笔记</span>
+          <span className="nav-label">{t.allNotes}</span>
           <span className="nav-count">{noteCounts.all}</span>
         </button>
 
@@ -664,7 +678,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           onClick={() => handleSelect({ type: 'pinned' })}
         >
           <Star size={16} />
-          <span className="nav-label">置顶收藏</span>
+          <span className="nav-label">{t.pinnedNotes}</span>
           <span className="nav-count">{noteCounts.pinned}</span>
         </button>
 
@@ -674,14 +688,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
           onClick={() => handleSelect({ type: 'unfiled' })}
         >
           <Inbox size={16} />
-          <span className="nav-label">随手记</span>
+          <span className="nav-label">{t.quickNotes}</span>
           <span className="nav-count">{noteCounts.unfiled}</span>
         </button>
       </nav>
 
       <div className="notebooks-section">
         <div className="section-heading">
-          <span>文件夹与笔记本</span>
+          <span>{t.foldersAndNotebooks}</span>
           <div className="heading-actions">
             <button
               type="button"
@@ -691,10 +705,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   ? setCreatingFolder(false)
                   : openCreateFolder(activeFilter.type === 'folder' ? activeFilter.id : '')
               }
-              title="新建文件夹"
+              title={t.newFolderTitle}
             >
               <FolderPlus size={14} />
-              <span>文件夹</span>
+              <span>{t.newFolderBtn}</span>
             </button>
             <button
               type="button"
@@ -704,10 +718,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   ? setCreatingNotebook(false)
                   : openCreateNotebook(activeFilter.type === 'folder' ? activeFilter.id : '')
               }
-              title="新建笔记本"
+              title={t.newNotebookTitle}
             >
               <Plus size={14} />
-              <span>本子</span>
+              <span>{t.newNotebookBtn}</span>
             </button>
           </div>
         </div>
@@ -717,7 +731,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <input
               type="text"
               className="mini-input"
-              placeholder="文件夹名，如：学习资料、工作项目"
+              placeholder={t.folderNamePlaceholder}
               maxLength={MAX_FOLDER_NAME_LEN}
               value={newFolderName}
               onChange={(e) => setNewFolderName(e.target.value)}
@@ -728,14 +742,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 className="mini-select"
                 value={newFolderParentId}
                 onChange={(e) => setNewFolderParentId(e.target.value)}
-                aria-label="上级文件夹"
+                aria-label={t.parentFolderAria}
               >
-                <option value="">放在最外层</option>
+                <option value="">{t.topLevelOption}</option>
                 {folderOptions
                   .filter((o) => o.depth < 2)
                   .map((opt) => (
                     <option key={opt.id} value={opt.id}>
-                      放在：{opt.label}
+                      {t.placeInPrefix}
+                      {opt.label}
                     </option>
                   ))}
               </select>
@@ -748,7 +763,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   className={`mini-color-dot ${newFolderColor === c ? 'active' : ''}`}
                   style={{ backgroundColor: c }}
                   onClick={() => setNewFolderColor(c)}
-                  aria-label="选择文件夹颜色"
+                  aria-label={t.chooseFolderColor}
                 />
               ))}
             </div>
@@ -758,14 +773,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 className="ghost-small-btn"
                 onClick={() => setCreatingFolder(false)}
               >
-                取消
+                {t.cancel}
               </button>
               <button
                 type="submit"
                 className="solid-small-btn"
                 disabled={!newFolderName.trim() || busy}
               >
-                {busy ? '创建中…' : '建好文件夹'}
+                {busy ? t.creating : t.createFolderSubmit}
               </button>
             </div>
           </form>
@@ -776,7 +791,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <input
               type="text"
               className="mini-input"
-              placeholder="本子名，如：高数笔记、会议纪要"
+              placeholder={t.notebookNamePlaceholder}
               maxLength={MAX_NOTEBOOK_NAME_LEN}
               value={newNbName}
               onChange={(e) => setNewNbName(e.target.value)}
@@ -787,12 +802,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 className="mini-select"
                 value={newNbFolderId}
                 onChange={(e) => setNewNbFolderId(e.target.value)}
-                aria-label="归属文件夹"
+                aria-label={t.targetFolderAria}
               >
-                <option value="">放在最外层</option>
+                <option value="">{t.topLevelOption}</option>
                 {folderOptions.map((opt) => (
                   <option key={opt.id} value={opt.id}>
-                    放进：{opt.label}
+                    {t.moveIntoPrefix}
+                    {opt.label}
                   </option>
                 ))}
               </select>
@@ -805,7 +821,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   className={`mini-color-dot ${newNbColor === c ? 'active' : ''}`}
                   style={{ backgroundColor: c }}
                   onClick={() => setNewNbColor(c)}
-                  aria-label="选择颜色"
+                  aria-label={t.chooseColor}
                 />
               ))}
             </div>
@@ -816,7 +832,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   type="button"
                   className={`mini-icon-choice ${newNbIcon === ic ? 'active' : ''}`}
                   onClick={() => setNewNbIcon(ic)}
-                  aria-label="选择图标"
+                  aria-label={t.chooseIcon}
                 >
                   {renderNotebookIcon(ic, 14)}
                 </button>
@@ -828,14 +844,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 className="ghost-small-btn"
                 onClick={() => setCreatingNotebook(false)}
               >
-                取消
+                {t.cancel}
               </button>
               <button
                 type="submit"
                 className="solid-small-btn"
                 disabled={!newNbName.trim() || busy}
               >
-                {busy ? '创建中…' : '建好本子'}
+                {busy ? t.creating : t.createNotebookSubmit}
               </button>
             </div>
           </form>
@@ -843,9 +859,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         <div className="notebook-list">
           {rootFolders.length === 0 && rootNotebooks.length === 0 ? (
-            <p className="empty-sidebar-tip">
-              点上方「文件夹」或「本子」，把不同科目的笔记和讲义分门别类收整齐。
-            </p>
+            <p className="empty-sidebar-tip">{t.emptySidebarTip}</p>
           ) : (
             <>
               {rootFolders.map((f) => renderFolderBranch(f, 0, new Set()))}
@@ -856,14 +870,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
       </div>
 
       <div className="sidebar-footer">
-        <div className="theme-switcher" role="group" aria-label="界面外观">
+        <div className="theme-switcher" role="group" aria-label={t.themeAria}>
           <button
             type="button"
             className={`theme-btn ${theme === 'light' ? 'active' : ''}`}
             onClick={() => onChangeTheme('light')}
           >
             <Sun size={14} />
-            <span>冷白</span>
+            <span>{t.themeLight}</span>
           </button>
           <button
             type="button"
@@ -871,7 +885,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             onClick={() => onChangeTheme('warm')}
           >
             <Coffee size={14} />
-            <span>护眼</span>
+            <span>{t.themeWarm}</span>
           </button>
           <button
             type="button"
@@ -879,7 +893,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             onClick={() => onChangeTheme('dark')}
           >
             <Moon size={14} />
-            <span>夜间</span>
+            <span>{t.themeDark}</span>
           </button>
         </div>
 
@@ -893,7 +907,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             }}
           >
             <Cloud size={16} />
-            <span>iCloud 备份与恢复</span>
+            <span>{t.icloudBackupBtn}</span>
           </button>
           <button
             type="button"
@@ -904,7 +918,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             }}
           >
             <Tablet size={16} />
-            <span>放到平板桌面</span>
+            <span>{t.addToIpadBtn}</span>
           </button>
         </div>
 
@@ -913,29 +927,29 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <div className="account-signed-in">
               <div className="account-meta">
                 <div className="account-avatar">
-                  {(user.displayName || user.email || '我').slice(0, 1).toUpperCase()}
+                  {(user.displayName || user.email || t.defaultAvatarChar).slice(0, 1).toUpperCase()}
                 </div>
                 <div className="account-info">
-                  <strong className="account-name">{user.displayName || '我的笔记账号'}</strong>
-                  <span className="account-sub">已自动云端同步</span>
+                  <strong className="account-name">{user.displayName || t.defaultAccountName}</strong>
+                  <span className="account-sub">{t.cloudSyncActive}</span>
                 </div>
               </div>
               <button
                 type="button"
                 className="icon-btn"
                 onClick={onSignOut}
-                title="退出登录"
-                aria-label="退出登录"
+                title={t.signOut}
+                aria-label={t.signOut}
               >
                 <LogOut size={16} />
               </button>
             </div>
           ) : (
             <div className="account-guest">
-              <p>登录后，写下的每一页都会安全存好，断网也能离线写。</p>
+              <p>{t.guestSignInTip}</p>
               <button type="button" className="google-signin-btn" onClick={onSignIn}>
                 <LogIn size={16} />
-                <span>使用 Google 账号登录</span>
+                <span>{t.signInWithGoogle}</span>
               </button>
             </div>
           )}

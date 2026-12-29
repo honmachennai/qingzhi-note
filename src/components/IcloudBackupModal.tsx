@@ -8,6 +8,7 @@ import {
   AlertCircle,
   Loader2,
 } from 'lucide-react';
+import { useI18n } from '../i18n';
 
 export interface RestoreSummary {
   addedNotebooks: number;
@@ -36,6 +37,7 @@ export const IcloudBackupModal: React.FC<IcloudBackupModalProps> = ({
   onExportPlainText,
   onRestoreBackupFile,
 }) => {
+  const { t } = useI18n();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [busyAction, setBusyAction] = useState<'export' | 'restore' | null>(null);
   const [status, setStatus] = useState<{
@@ -54,20 +56,14 @@ export const IcloudBackupModal: React.FC<IcloudBackupModalProps> = ({
     try {
       const result = await onExportFullBackup();
       if (result === 'shared') {
-        setStatus({
-          type: 'success',
-          text: '备份包已经交给系统分享窗口啦，选“存储到文件 → iCloud 云盘”就稳妥存好了！',
-        });
+        setStatus({ type: 'success', text: t.backupSharedMsg });
       } else if (result === 'downloaded') {
-        setStatus({
-          type: 'success',
-          text: '完整备份包已经下载好啦！在平板“文件 → 下载项”里长按它，选“移动 → iCloud 云盘”就能存进苹果云盘。',
-        });
+        setStatus({ type: 'success', text: t.backupDownloadedMsg });
       }
     } catch (err: unknown) {
       setStatus({
         type: 'error',
-        text: err instanceof Error ? err.message : '打包备份时遇到一点小问题，请再试一次。',
+        text: err instanceof Error ? err.message : t.backupExportErr,
       });
     } finally {
       setBusyAction(null);
@@ -84,21 +80,18 @@ export const IcloudBackupModal: React.FC<IcloudBackupModalProps> = ({
     try {
       const summary = await onRestoreBackupFile(file);
       if (!summary) return;
-      const parts: string[] = [];
-      if (summary.addedNotebooks > 0) parts.push(`${summary.addedNotebooks} 个笔记本`);
-      parts.push(`${summary.addedNotes} 篇笔记`);
-      const skipNote =
-        summary.skippedDuplicates > 0
-          ? `（已自动跳过 ${summary.skippedDuplicates} 篇原本就有的重复笔记）`
-          : '';
       setStatus({
         type: 'success',
-        text: `恢复完成！已导回 ${parts.join('、')}${skipNote}。`,
+        text: t.backupRestoreSuccess(
+          summary.addedNotebooks,
+          summary.addedNotes,
+          summary.skippedDuplicates
+        ),
       });
     } catch (err: unknown) {
       setStatus({
         type: 'error',
-        text: err instanceof Error ? err.message : '读取备份文件没成功，请换个文件再试。',
+        text: err instanceof Error ? err.message : t.backupRestoreErr,
       });
     } finally {
       setBusyAction(null);
@@ -109,15 +102,13 @@ export const IcloudBackupModal: React.FC<IcloudBackupModalProps> = ({
     <div className="modal-backdrop" onClick={onClose} role="dialog" aria-modal="true">
       <div className="modal-card backup-modal-card" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
-          <h2>iCloud 云盘备份与恢复</h2>
-          <button type="button" className="icon-btn" onClick={onClose} aria-label="关闭">
+          <h2>{t.backupTitle}</h2>
+          <button type="button" className="icon-btn" onClick={onClose} aria-label={t.installClose}>
             <X size={20} />
           </button>
         </div>
 
-        <p className="modal-desc">
-          平时记的笔记都会自动保存；如果想在自己的苹果 iCloud 云盘里再留一份底，或者换新平板时整套搬过去，直接用下面两个按钮就行，完全免费。
-        </p>
+        <p className="modal-desc">{t.backupDesc}</p>
 
         {status && (
           <div className={`backup-status ${status.type}`} role="status">
@@ -133,10 +124,8 @@ export const IcloudBackupModal: React.FC<IcloudBackupModalProps> = ({
                 <CloudUpload size={19} />
               </span>
               <div>
-                <h3>第一步：存进 iCloud 云盘</h3>
-                <p>
-                  会把当前 {notebookCount} 个笔记本、{totalNotesToExport} 篇笔记（连同待办清单和手写笔迹）全部原样打成一个备份包。
-                </p>
+                <h3>{t.backupStep1Title}</h3>
+                <p>{t.backupStep1Desc(notebookCount, totalNotesToExport)}</p>
               </div>
             </div>
 
@@ -150,15 +139,13 @@ export const IcloudBackupModal: React.FC<IcloudBackupModalProps> = ({
                 {busyAction === 'export' ? (
                   <>
                     <Loader2 size={17} className="spin" />
-                    <span>正在打包…</span>
+                    <span>{t.backupPacking}</span>
                   </>
                 ) : (
                   <>
                     <CloudUpload size={17} />
                     <span>
-                      {totalNotesToExport === 0
-                        ? '还没有笔记可备份'
-                        : '一键打包存进 iCloud'}
+                      {totalNotesToExport === 0 ? t.backupNoNotes : t.backupExportBtn}
                     </span>
                   </>
                 )}
@@ -172,13 +159,11 @@ export const IcloudBackupModal: React.FC<IcloudBackupModalProps> = ({
                   onClick={onExportPlainText}
                 >
                   <FileText size={14} />
-                  <span>或者只导出纯文字方便直接看</span>
+                  <span>{t.backupPlainTextLink}</span>
                 </button>
               )}
             </div>
-            <p className="backup-micro-tip">
-              在平板上点完后，选弹出来的“存储到文件 → iCloud 云盘 → 存储”就行。
-            </p>
+            <p className="backup-micro-tip">{t.backupMicroTip}</p>
           </div>
 
           <div className="backup-card">
@@ -187,10 +172,8 @@ export const IcloudBackupModal: React.FC<IcloudBackupModalProps> = ({
                 <CloudDownload size={19} />
               </span>
               <div>
-                <h3>第二步：从 iCloud 云盘导回</h3>
-                <p>
-                  打开平板“文件 → iCloud 云盘”选中之前存好的备份包，所有文字和手写笔迹都会原样回来，不会覆盖你现有的笔记。
-                </p>
+                <h3>{t.backupStep2Title}</h3>
+                <p>{t.backupStep2Desc}</p>
               </div>
             </div>
 
@@ -210,12 +193,12 @@ export const IcloudBackupModal: React.FC<IcloudBackupModalProps> = ({
               {busyAction === 'restore' ? (
                 <>
                   <Loader2 size={17} className="spin" />
-                  <span>正在恢复笔记和手写笔迹…</span>
+                  <span>{t.backupRestoring}</span>
                 </>
               ) : (
                 <>
                   <CloudDownload size={17} />
-                  <span>从 iCloud 云盘选文件恢复</span>
+                  <span>{t.backupRestoreBtn}</span>
                 </>
               )}
             </button>

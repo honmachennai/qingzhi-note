@@ -39,7 +39,8 @@ import {
   renderStrokesLayered,
   resolvePaperPalette,
 } from '../utils/paperRenderer';
-import { getShapeChineseName, recognizeHeldShape } from '../utils/shapeRecognition';
+import { getShapeName, recognizeHeldShape } from '../utils/shapeRecognition';
+import { getStrings, useI18n } from '../i18n';
 import {
   duplicateSelectedStrokes,
   getStrokesBounds,
@@ -60,40 +61,23 @@ interface HandwritingCanvasProps {
 
 type ActiveTool = 'fountain' | 'ballpoint' | 'pencil' | 'highlighter' | 'eraser' | 'lasso' | 'pan';
 
-const BRUSH_NAME_MAP: Record<'fountain' | 'ballpoint' | 'pencil' | 'highlighter', string> = {
-  fountain: '钢笔',
-  ballpoint: '圆珠笔',
-  pencil: '铅笔',
-  highlighter: '荧光笔',
-};
+const INK_COLOR_VALUES = [
+  '#23201B',
+  '#2F6F5E',
+  '#2E5FA8',
+  '#C87D32',
+  '#C44536',
+  '#6C5FA7',
+] as const;
 
-const INK_COLORS = [
-  { label: '墨黑', value: '#23201B' },
-  { label: '青松', value: '#2F6F5E' },
-  { label: '钴蓝', value: '#2E5FA8' },
-  { label: '琥珀', value: '#C87D32' },
-  { label: '砖红', value: '#C44536' },
-  { label: '绛紫', value: '#6C5FA7' },
-];
+const HIGHLIGHTER_COLOR_VALUES = [
+  '#FACC15',
+  '#4ADE80',
+  '#38BDF8',
+  '#FB7185',
+] as const;
 
-const HIGHLIGHTER_COLORS = [
-  { label: '暖黄荧光', value: '#FACC15' },
-  { label: '薄荷荧光', value: '#4ADE80' },
-  { label: '晴空荧光', value: '#38BDF8' },
-  { label: '珊瑚荧光', value: '#FB7185' },
-];
-
-const STROKE_SIZES = [
-  { label: '细', value: 2.6 },
-  { label: '中', value: 4.8 },
-  { label: '粗', value: 8.5 },
-];
-
-const LINE_STYLE_OPTIONS: { value: LineStyle; label: string }[] = [
-  { value: 'solid', label: '实线' },
-  { value: 'dashed', label: '虚线' },
-  { value: 'dotted', label: '点线' },
-];
+const STROKE_SIZE_VALUES = [2.6, 4.8, 8.5] as const;
 
 function pointToSegmentDistSq(
   px: number,
@@ -177,6 +161,36 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
   onChangeStrokes,
   onRelinkPdf,
 }) => {
+  const { locale, t } = useI18n();
+
+  const brushNameMap: Record<'fountain' | 'ballpoint' | 'pencil' | 'highlighter', string> = {
+    fountain: t.brushFountain,
+    ballpoint: t.brushBallpoint,
+    pencil: t.brushPencil,
+    highlighter: t.brushHighlighter,
+  };
+
+  const inkColors = INK_COLOR_VALUES.map((value, i) => ({
+    label: t.inkColors[i] || value,
+    value,
+  }));
+
+  const highlighterColors = HIGHLIGHTER_COLOR_VALUES.map((value, i) => ({
+    label: t.highlighterColors[i] || value,
+    value,
+  }));
+
+  const strokeSizes = STROKE_SIZE_VALUES.map((value, i) => ({
+    label: t.sizeLabels[i] || String(value),
+    value,
+  }));
+
+  const lineStyleOptions: { value: LineStyle; label: string }[] = [
+    { value: 'solid', label: t.lineSolid },
+    { value: 'dashed', label: t.lineDashed },
+    { value: 'dotted', label: t.lineDotted },
+  ];
+
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const frameRef = useRef<HTMLDivElement | null>(null);
   const relinkInputRef = useRef<HTMLInputElement | null>(null);
@@ -220,9 +234,9 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
 
   // Brush & behavior state
   const [tool, setTool] = useState<ActiveTool>('fountain');
-  const [inkColor, setInkColor] = useState<string>(INK_COLORS[0].value);
-  const [highlighterColor, setHighlighterColor] = useState<string>(HIGHLIGHTER_COLORS[0].value);
-  const [size, setSize] = useState<number>(STROKE_SIZES[1].value);
+  const [inkColor, setInkColor] = useState<string>(INK_COLOR_VALUES[0]);
+  const [highlighterColor, setHighlighterColor] = useState<string>(HIGHLIGHTER_COLOR_VALUES[0]);
+  const [size, setSize] = useState<number>(STROKE_SIZE_VALUES[1]);
   const [lineStyle, setLineStyle] = useState<LineStyle>('solid');
 
   const [handDragPenWrite, setHandDragPenWrite] = useState<boolean>(true);
@@ -398,7 +412,8 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
         page.paperStyle,
         page.paperColor,
         theme,
-        bgImage
+        bgImage,
+        locale
       );
 
       const darkPaper = !bgImage && palette.isDark;
@@ -409,6 +424,7 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
       bgImage,
       computeSelectionBounds,
       infinite,
+      locale,
       logicalHeight,
       logicalWidth,
       page.paperColor,
@@ -424,6 +440,7 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
     page.paperStyle,
     page.paperColor,
     theme,
+    locale,
     bgImage,
     logicalHeight,
     zoom,
@@ -445,9 +462,10 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
 
   const handleUndo = useCallback(
     (fromGesture = false) => {
+      const s = getStrings();
       const stack = undoStackRef.current;
       if (stack.length === 0) {
-        if (fromGesture) showToast('已经退到最前面啦');
+        if (fromGesture) showToast(s.toastNoUndo);
         return;
       }
       const previous = stack[stack.length - 1];
@@ -456,16 +474,17 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
       workingStrokesRef.current = previous;
       setSelectedIds(new Set());
       onChangeStrokesRef.current(previous);
-      if (fromGesture) showToast('双指轻点 · 已撤销');
+      if (fromGesture) showToast(s.toastGestureUndo);
     },
     [showToast]
   );
 
   const handleRedo = useCallback(
     (fromGesture = false) => {
+      const s = getStrings();
       const stack = redoStackRef.current;
       if (stack.length === 0) {
-        if (fromGesture) showToast('没有可恢复的笔迹啦');
+        if (fromGesture) showToast(s.toastNoRedo);
         return;
       }
       const next = stack[stack.length - 1];
@@ -474,7 +493,7 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
       workingStrokesRef.current = next;
       setSelectedIds(new Set());
       onChangeStrokesRef.current(next);
-      if (fromGesture) showToast('三指轻点 · 已恢复');
+      if (fromGesture) showToast(s.toastGestureRedo);
     },
     [showToast]
   );
@@ -761,7 +780,7 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
       if (recognized) {
         current.shape = recognized;
         redraw(workingStrokesRef.current, current);
-        showToast(`已规整为${getShapeChineseName(recognized.kind)}（拖动可调大小）`);
+        showToast(t.toastShapeSnapped(getShapeName(recognized.kind, locale)));
       }
     }, 460);
   };
@@ -1051,7 +1070,7 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
         setSelectedIds(captured);
         selectedIdsRef.current = captured;
         if (captured.size > 0) {
-          showToast(`已圈选 ${captured.size} 笔（可拖动挪位、拉右下角缩放或改色）`);
+          showToast(t.toastLassoCaptured(captured.size));
         }
         redraw(workingStrokesRef.current, null);
       } else if (action.mode === 'move' || action.mode === 'scale') {
@@ -1070,7 +1089,7 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
         if (eraserAutoReturn) {
           const prevBrush = lastBrushToolRef.current;
           setTool(prevBrush);
-          showToast(`擦完啦 · 已自动切回${BRUSH_NAME_MAP[prevBrush]}`);
+          showToast(t.toastAutoReturnBrush(brushNameMap[prevBrush]));
         }
       }
       return;
@@ -1089,7 +1108,7 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
 
     const addedBytes = JSON.stringify(finished).length;
     if (totalEstimatedBytes + addedBytes > MAX_DRAWING_JSON_LEN - 2500) {
-      setCapacityHint('这本笔记的手写笔迹快存满啦，建议新建一本笔记继续写。');
+      setCapacityHint(t.capacityFullWrite);
       redraw(workingStrokesRef.current, null);
       return;
     }
@@ -1104,7 +1123,7 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
       selectedIds.has(s.id) ? { ...s, color: newColor } : s
     );
     commitStrokes(next, true);
-    showToast('已修改选中笔迹颜色');
+    showToast(t.toastRecolored);
   };
 
   const handleDuplicateSelected = () => {
@@ -1116,13 +1135,13 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
       32
     );
     if (JSON.stringify(nextStrokes).length > MAX_DRAWING_JSON_LEN - 2500) {
-      setCapacityHint('这本笔记的手写容量快满啦，没法再复制更多笔迹了。');
+      setCapacityHint(t.capacityFullDuplicate);
       return;
     }
     setSelectedIds(newIds);
     selectedIdsRef.current = newIds;
     commitStrokes(nextStrokes, true);
-    showToast('已复制一份，拖着就能摆去别处');
+    showToast(t.toastDuplicated);
   };
 
   const handleDeleteSelected = () => {
@@ -1131,7 +1150,7 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
     setSelectedIds(new Set());
     selectedIdsRef.current = new Set();
     commitStrokes(remaining, true);
-    showToast('已删除选中的笔迹');
+    showToast(t.toastDeletedSelection);
   };
 
   // Infinite Whiteboard navigation actions
@@ -1141,7 +1160,7 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
     const bounds = getStrokesBounds(workingStrokesRef.current);
     if (!bounds) {
       setCamera({ panX: 0, panY: 0, scale: 1 });
-      showToast('已回到白板中心');
+      showToast(t.toastBoardCentered);
       return;
     }
     const vw = canvas.clientWidth || 900;
@@ -1157,7 +1176,7 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
       panX: vw / 2 - cx * fitScale,
       panY: vh / 2 - cy * fitScale,
     });
-    showToast('已居中显示全部白板内容');
+    showToast(t.toastBoardFitted);
   };
 
   const handleResetCamera = () => {
@@ -1198,7 +1217,7 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
     if (infinite) {
       const bounds = getStrokesBounds(workingStrokesRef.current);
       if (!bounds) {
-        showToast('白板还是空的，画几笔再导出吧');
+        showToast(t.toastBoardEmptyExport);
         return;
       }
       const pad = 60;
@@ -1227,100 +1246,103 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
       renderStrokesLayered(ctx, workingStrokesRef.current, palette.isDark, null);
 
       const link = document.createElement('a');
-      link.download = `轻纸本-白板全图-${new Date().toISOString().slice(0, 10)}.png`;
+      link.download = `${t.exportBoardFilenamePrefix}-${new Date().toISOString().slice(0, 10)}.png`;
       link.href = off.toDataURL('image/png');
       link.click();
-      showToast('已导出整张白板高清图');
+      showToast(t.toastBoardExported);
       return;
     }
 
     const canvas = canvasRef.current;
     if (!canvas) return;
     const link = document.createElement('a');
-    link.download = `轻纸本-手写页-${new Date().toISOString().slice(0, 10)}.png`;
+    link.download = `${t.exportPageFilenamePrefix}-${new Date().toISOString().slice(0, 10)}.png`;
     link.href = canvas.toDataURL('image/png');
     link.click();
   };
 
-  const activePalette = tool === 'highlighter' ? HIGHLIGHTER_COLORS : INK_COLORS;
+  const activePalette = tool === 'highlighter' ? highlighterColors : inkColors;
   const currentSelectedColor = tool === 'highlighter' ? highlighterColor : inkColor;
   const displayZoomPct = Math.round((infinite ? camera.scale : zoom) * 100);
 
   return (
-    <section className={`canvas-section ${infinite ? 'is-infinite-board' : ''}`} aria-label={infinite ? '无限大白板' : '手写批注区'}>
+    <section
+      className={`canvas-section ${infinite ? 'is-infinite-board' : ''}`}
+      aria-label={infinite ? t.canvasAriaInfinite : t.canvasAriaPage}
+    >
       <div className="pen-toolbar-stack">
         <div className="pen-toolbar">
-          <div className="pen-group" role="group" aria-label="笔刷与工具选择">
+          <div className="pen-group" role="group" aria-label={t.brushesAria}>
             <button
               type="button"
               className={`tool-btn ${tool === 'fountain' ? 'active' : ''}`}
               onClick={() => selectTool('fountain')}
-              title="钢笔：带笔锋粗细变化"
+              title={t.brushFountainTitle}
             >
               <PenTool size={17} />
-              <span>钢笔</span>
+              <span>{t.brushFountain}</span>
             </button>
             <button
               type="button"
               className={`tool-btn ${tool === 'ballpoint' ? 'active' : ''}`}
               onClick={() => selectTool('ballpoint')}
-              title="圆珠笔：粗细均匀利落"
+              title={t.brushBallpointTitle}
             >
               <Pen size={17} />
-              <span>圆珠笔</span>
+              <span>{t.brushBallpoint}</span>
             </button>
             <button
               type="button"
               className={`tool-btn ${tool === 'pencil' ? 'active' : ''}`}
               onClick={() => selectTool('pencil')}
-              title="铅笔：柔和纸张铅芯质感"
+              title={t.brushPencilTitle}
             >
               <Pencil size={17} />
-              <span>铅笔</span>
+              <span>{t.brushPencil}</span>
             </button>
             <button
               type="button"
               className={`tool-btn ${tool === 'highlighter' ? 'active' : ''}`}
               onClick={() => selectTool('highlighter')}
-              title="荧光笔：半透明不盖黑字"
+              title={t.brushHighlighterTitle}
             >
               <Highlighter size={17} />
-              <span>荧光笔</span>
+              <span>{t.brushHighlighter}</span>
             </button>
             <button
               type="button"
               className={`tool-btn ${tool === 'eraser' ? 'active' : ''}`}
               onClick={() => selectTool('eraser')}
-              title="橡皮擦"
+              title={t.toolEraserTitle}
             >
               <Eraser size={17} />
-              <span>橡皮</span>
+              <span>{t.toolEraser}</span>
             </button>
             <button
               type="button"
               className={`tool-btn ${tool === 'lasso' ? 'active' : ''}`}
               onClick={() => selectTool('lasso')}
-              title="用笔圈起来整体挪动、缩放或换颜色"
+              title={t.toolLassoTitle}
             >
               <Lasso size={17} />
-              <span>圈选</span>
+              <span>{t.toolLasso}</span>
             </button>
             {infinite && (
               <button
                 type="button"
                 className={`tool-btn ${tool === 'pan' ? 'active' : ''}`}
                 onClick={() => selectTool('pan')}
-                title="鼠标按住拖动画布（平板上直接用一根手指拖就行）"
+                title={t.toolPanTitle}
               >
                 <Move size={17} />
-                <span>拖画布</span>
+                <span>{t.toolPan}</span>
               </button>
             )}
           </div>
 
           <div className="pen-divider" />
 
-          <div className="pen-group" aria-label="颜色选择">
+          <div className="pen-group" aria-label={t.colorsAria}>
             {activePalette.map((c) => (
               <button
                 key={c.value}
@@ -1352,10 +1374,10 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
 
           <div className="pen-divider" />
 
-          <div className="pen-group" aria-label="粗细选择">
-            {STROKE_SIZES.map((s) => (
+          <div className="pen-group" aria-label={t.sizesAria}>
+            {strokeSizes.map((s) => (
               <button
-                key={s.label}
+                key={s.value}
                 type="button"
                 className={`size-btn ${size === s.value ? 'active' : ''}`}
                 onClick={() => setSize(s.value)}
@@ -1368,8 +1390,8 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
 
         {/* Secondary controls: line style, hand-drag/pen-write, auto-shape, zoom/whiteboard nav, undo/redo */}
         <div className="pen-subbar">
-          <div className="pen-group" role="group" aria-label="线条样式">
-            {LINE_STYLE_OPTIONS.map((opt) => (
+          <div className="pen-group" role="group" aria-label={t.lineStyleAria}>
+            {lineStyleOptions.map((opt) => (
               <button
                 key={opt.value}
                 type="button"
@@ -1394,38 +1416,38 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
                 showToast(
                   next
                     ? infinite
-                      ? '已开启“手拖·笔写”：单指任意拖白板、双指缩放，笔直接画'
-                      : '已开启“手拖·笔写”：手指滑屏缩放，笔直接写'
-                    : '已切为“手指也能写”：手指和笔都能直接画'
+                      ? t.toastHandDragInfinite
+                      : t.toastHandDragPage
+                    : t.toastFingerDraw
                 );
               }}
-              title="开启后，手指滑动/双指缩放画布，只有手写笔（或鼠标）写字"
+              title={t.handDragTitle}
             >
               <Hand size={14} />
-              <span>{handDragPenWrite ? '手拖·笔写' : '手指也能写'}</span>
+              <span>{handDragPenWrite ? t.handDragOn : t.handDragOff}</span>
             </button>
 
             <button
               type="button"
               className={`mini-pill-btn ${autoShape ? 'active' : ''}`}
               onClick={() => setAutoShape((v) => !v)}
-              title="画直线、圆、方框或箭头时，收笔停顿半秒自动变规整"
+              title={t.autoShapeTitle}
             >
               <Shapes size={14} />
-              <span>{autoShape ? '停顿变规整' : '纯自由画'}</span>
+              <span>{autoShape ? t.autoShapeOn : t.autoShapeOff}</span>
             </button>
           </div>
 
           <div className="pen-divider" />
 
-          <div className="pen-group" aria-label="缩放与白板定位">
+          <div className="pen-group" aria-label={t.zoomAria}>
             <button
               type="button"
               className="icon-tiny-btn"
               onClick={() => handleAdjustZoom(-0.2)}
               disabled={infinite ? camera.scale <= 0.3 : zoom <= 1}
-              title="缩小"
-              aria-label="缩小"
+              title={t.zoomOut}
+              aria-label={t.zoomOut}
             >
               <ZoomOut size={15} />
             </button>
@@ -1433,7 +1455,7 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
               type="button"
               className="zoom-label-btn"
               onClick={handleResetCamera}
-              title="点一下恢复 100% 并回原点"
+              title={t.zoomResetTitle}
             >
               {displayZoomPct}%
             </button>
@@ -1442,8 +1464,8 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
               className="icon-tiny-btn"
               onClick={() => handleAdjustZoom(0.2)}
               disabled={infinite ? camera.scale >= 3 : zoom >= 2.5}
-              title="放大"
-              aria-label="放大"
+              title={t.zoomIn}
+              aria-label={t.zoomIn}
             >
               <ZoomIn size={15} />
             </button>
@@ -1454,19 +1476,19 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
                   type="button"
                   className="mini-pill-btn"
                   onClick={handleFitWhiteboard}
-                  title="一键把白板上所有画过的内容居中显示"
+                  title={t.fitAllTitle}
                 >
                   <Maximize size={13} />
-                  <span>适配全图</span>
+                  <span>{t.fitAll}</span>
                 </button>
                 <button
                   type="button"
                   className="mini-pill-btn"
                   onClick={handleResetCamera}
-                  title="回到白板中心原点"
+                  title={t.centerViewTitle}
                 >
                   <Crosshair size={13} />
-                  <span>回中心</span>
+                  <span>{t.centerView}</span>
                 </button>
               </>
             )}
@@ -1480,8 +1502,8 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
               className="icon-tiny-btn"
               onClick={() => handleUndo(false)}
               disabled={undoStack.length === 0}
-              title="撤销上一笔（平板也支持双指轻点）"
-              aria-label="撤销"
+              title={t.undoTitle}
+              aria-label={t.undoAria}
             >
               <Undo2 size={16} />
             </button>
@@ -1490,8 +1512,8 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
               className="icon-tiny-btn"
               onClick={() => handleRedo(false)}
               disabled={redoStack.length === 0}
-              title="恢复上一笔（平板也支持三指轻点）"
-              aria-label="重做"
+              title={t.redoTitle}
+              aria-label={t.redoAria}
             >
               <Redo2 size={16} />
             </button>
@@ -1500,8 +1522,8 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
               className="icon-tiny-btn"
               onClick={handleClear}
               disabled={page.strokes.length === 0}
-              title="清空画布"
-              aria-label="清空画布"
+              title={t.clearCanvas}
+              aria-label={t.clearCanvas}
             >
               <Trash2 size={16} />
             </button>
@@ -1509,8 +1531,8 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
               type="button"
               className="icon-tiny-btn"
               onClick={handleExportImage}
-              title={infinite ? '把整张白板内容存成高清图片' : '把这一页存成图片'}
-              aria-label="存为图片"
+              title={infinite ? t.exportImgInfiniteTitle : t.exportImgPageTitle}
+              aria-label={t.exportImgAria}
             >
               <Download size={16} />
             </button>
@@ -1519,21 +1541,21 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
 
         {/* Contextual Smart Eraser Bar */}
         {tool === 'eraser' && (
-          <div className="eraser-options-bar" role="region" aria-label="橡皮擦设置">
-            <span className="eraser-label">橡皮擦模式：</span>
+          <div className="eraser-options-bar" role="region" aria-label={t.eraserBarAria}>
+            <span className="eraser-label">{t.eraserModeLabel}</span>
             <button
               type="button"
               className={`mini-pill-btn ${!eraserHighlighterOnly ? 'active' : ''}`}
               onClick={() => setEraserHighlighterOnly(false)}
             >
-              擦全部笔迹
+              {t.eraseAll}
             </button>
             <button
               type="button"
               className={`mini-pill-btn ${eraserHighlighterOnly ? 'active' : ''}`}
               onClick={() => setEraserHighlighterOnly(true)}
             >
-              只擦荧光笔（保留黑字）
+              {t.eraseHighlighterOnly}
             </button>
             <span className="pen-divider" />
             <button
@@ -1544,8 +1566,8 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
               <RotateCcw size={13} />
               <span>
                 {eraserAutoReturn
-                  ? `擦完自动切回${BRUSH_NAME_MAP[lastBrushToolRef.current]}`
-                  : '保持橡皮不自动切回'}
+                  ? t.eraserAutoReturnOn(brushNameMap[lastBrushToolRef.current])
+                  : t.eraserAutoReturnOff}
               </span>
             </button>
           </div>
@@ -1553,23 +1575,21 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
 
         {/* Contextual Lasso Selection Action Bar */}
         {tool === 'lasso' && (
-          <div className="lasso-options-bar" role="region" aria-label="圈选操作栏">
+          <div className="lasso-options-bar" role="region" aria-label={t.lassoBarAria}>
             {selectedIds.size === 0 ? (
-              <span className="lasso-hint">
-                用笔把想挪动的字或图形画一圈围起来，就能一起拖动挪位、拉右下角蓝点缩放、改颜色或复制。
-              </span>
+              <span className="lasso-hint">{t.lassoEmptyHint}</span>
             ) : (
               <>
-                <span className="eraser-label">已选中 {selectedIds.size} 笔：</span>
+                <span className="eraser-label">{t.lassoSelectedCount(selectedIds.size)}</span>
                 <div className="pen-group">
-                  {INK_COLORS.map((c) => (
+                  {inkColors.map((c) => (
                     <button
                       key={c.value}
                       type="button"
                       className="color-dot small-dot"
                       style={{ backgroundColor: c.value }}
-                      title={`改成${c.label}`}
-                      aria-label={`改成${c.label}`}
+                      title={t.recolorTo(c.label)}
+                      aria-label={t.recolorTo(c.label)}
                       onClick={() => handleRecolorSelected(c.value)}
                     />
                   ))}
@@ -1577,7 +1597,7 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
                 <span className="pen-divider" />
                 <button type="button" className="mini-pill-btn" onClick={handleDuplicateSelected}>
                   <Copy size={13} />
-                  <span>复制一份</span>
+                  <span>{t.duplicateBtn}</span>
                 </button>
                 <button
                   type="button"
@@ -1585,14 +1605,14 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
                   onClick={handleDeleteSelected}
                 >
                   <Trash2 size={13} />
-                  <span>删掉选中</span>
+                  <span>{t.deleteSelectedBtn}</span>
                 </button>
                 <button
                   type="button"
                   className="icon-tiny-btn"
                   onClick={() => setSelectedIds(new Set())}
-                  title="取消选中"
-                  aria-label="取消选中"
+                  title={t.clearSelection}
+                  aria-label={t.clearSelection}
                 >
                   <X size={15} />
                 </button>
@@ -1607,10 +1627,8 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
       {!infinite && missingBg && (
         <div className="relink-banner">
           <span>
-            这一页的讲义底图保存在你之前那台设备上（批注笔迹都已完好同步）。
-            {page.pdfDocId
-              ? '重新选一下原讲义文件，底图就能立刻对齐回来。'
-              : '通过 iCloud 完整备份恢复即可带回底图。'}
+            {t.relinkBannerMain}
+            {page.pdfDocId ? t.relinkBannerPdf : t.relinkBannerIcloud}
           </span>
           {page.pdfDocId && onRelinkPdf && (
             <>
@@ -1633,7 +1651,7 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
                 onClick={() => relinkInputRef.current?.click()}
               >
                 <FileUp size={14} />
-                <span>重新关联原讲义</span>
+                <span>{t.relinkPdfBtn}</span>
               </button>
             </>
           )}
@@ -1660,7 +1678,7 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
             />
             {page.strokes.length === 0 && (
               <div className="canvas-placeholder" aria-hidden="true">
-                无限大白板 · 手写笔随处画脑图、方框和箭头 · 单指自由拖画布 · 双指缩放
+                {t.placeholderInfinite}
               </div>
             )}
           </div>
@@ -1685,9 +1703,7 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
               />
               {page.strokes.length === 0 && !bgImage && (
                 <div className="canvas-placeholder" aria-hidden="true">
-                  {handDragPenWrite
-                    ? '手写笔直接写字（画线/圆停顿半秒自动变规整）· 手指拖动纸张 · 双指轻点撤销'
-                    : '用手指或手写笔写字（画线/圆停顿半秒自动变规整）· 双指轻点撤销'}
+                  {handDragPenWrite ? t.placeholderPageHandDrag : t.placeholderPageFinger}
                 </div>
               )}
             </div>

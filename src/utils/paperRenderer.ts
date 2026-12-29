@@ -57,7 +57,8 @@ export function drawPaperTemplate(
   paperStyle: PaperStyle,
   paperColor: string,
   theme: ThemeMode,
-  bgImage?: HTMLImageElement | null
+  bgImage?: HTMLImageElement | null,
+  locale: 'zh' | 'en' = 'zh'
 ) {
   const palette = resolvePaperPalette(paperColor, theme);
   ctx.fillStyle = palette.bg;
@@ -141,14 +142,15 @@ export function drawPaperTemplate(
     ctx.lineTo(width - padX, summaryY);
     ctx.stroke();
 
+    const isEn = locale === 'en';
     ctx.fillStyle = palette.label;
     ctx.font = '600 17px -apple-system, "PingFang SC", "Noto Sans SC", sans-serif';
-    ctx.fillText('主题', padX + 4, headerY - 22);
-    ctx.fillText('日期', width - padX - 180, headerY - 22);
+    ctx.fillText(isEn ? 'Topic' : '主题', padX + 4, headerY - 22);
+    ctx.fillText(isEn ? 'Date' : '日期', width - padX - 180, headerY - 22);
     ctx.font = '600 15px -apple-system, "PingFang SC", "Noto Sans SC", sans-serif';
-    ctx.fillText('关键词 / 疑问', padX + 4, headerY + 28);
-    ctx.fillText('课堂 / 阅读笔记', cueX + 18, headerY + 28);
-    ctx.fillText('本页总结', padX + 4, summaryY + 28);
+    ctx.fillText(isEn ? 'Cues / Questions' : '关键词 / 疑问', padX + 4, headerY + 28);
+    ctx.fillText(isEn ? 'Notes' : '课堂 / 阅读笔记', cueX + 18, headerY + 28);
+    ctx.fillText(isEn ? 'Summary' : '本页总结', padX + 4, summaryY + 28);
   }
 
   ctx.restore();
@@ -394,7 +396,7 @@ export function renderPageToOffscreenCanvas(
   page: NotebookPage,
   theme: ThemeMode,
   bgImage: HTMLImageElement | null,
-  options: { scale?: number; strokesOnly?: boolean } = {}
+  options: { scale?: number; strokesOnly?: boolean; locale?: 'zh' | 'en' } = {}
 ): HTMLCanvasElement {
   const scale = options.scale ?? 1.5;
   const canvas = document.createElement('canvas');
@@ -414,7 +416,8 @@ export function renderPageToOffscreenCanvas(
       page.paperStyle,
       page.paperColor,
       theme,
-      bgImage
+      bgImage,
+      options.locale || 'zh'
     );
   }
 

@@ -401,13 +401,14 @@ export function serializePages(pages: NotebookPage[]): string {
   return JSON.stringify({ v: 2, pages: clone });
 }
 
-export function formatRelativeTime(ts?: Timestamp | null): string {
-  if (!ts || typeof ts.toDate !== 'function') return '刚刚';
+export function formatRelativeTime(ts?: Timestamp | null, locale?: 'zh' | 'en'): string {
+  const isEn = locale === 'en';
+  if (!ts || typeof ts.toDate !== 'function') return isEn ? 'Just now' : '刚刚';
   const date = ts.toDate();
   const diffMs = Date.now() - date.getTime();
   const diffMin = Math.floor(diffMs / 60000);
-  if (diffMin < 1) return '刚刚';
-  if (diffMin < 60) return `${diffMin} 分钟前`;
+  if (diffMin < 1) return isEn ? 'Just now' : '刚刚';
+  if (diffMin < 60) return isEn ? `${diffMin}m ago` : `${diffMin} 分钟前`;
   const now = new Date();
   const isToday =
     date.getFullYear() === now.getFullYear() &&
@@ -415,13 +416,17 @@ export function formatRelativeTime(ts?: Timestamp | null): string {
     date.getDate() === now.getDate();
   const hh = String(date.getHours()).padStart(2, '0');
   const mm = String(date.getMinutes()).padStart(2, '0');
-  if (isToday) return `今天 ${hh}:${mm}`;
+  if (isToday) return isEn ? `Today ${hh}:${mm}` : `今天 ${hh}:${mm}`;
   const yesterday = new Date(now);
   yesterday.setDate(now.getDate() - 1);
   const isYesterday =
     date.getFullYear() === yesterday.getFullYear() &&
     date.getMonth() === yesterday.getMonth() &&
     date.getDate() === yesterday.getDate();
-  if (isYesterday) return `昨天 ${hh}:${mm}`;
+  if (isYesterday) return isEn ? `Yesterday ${hh}:${mm}` : `昨天 ${hh}:${mm}`;
+  if (isEn) {
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    return `${months[date.getMonth()]} ${date.getDate()}`;
+  }
   return `${date.getMonth() + 1}月${date.getDate()}日`;
 }

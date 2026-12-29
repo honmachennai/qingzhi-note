@@ -24,6 +24,7 @@ import {
   exportPortableMediaAssets,
   type PortableMediaEntry,
 } from './assetStore';
+import { getStrings } from '../i18n';
 
 export interface BackupFolderItem {
   id: string;
@@ -185,8 +186,9 @@ export async function buildBackupPackage(
 export async function exportBackupToIcloudOrDevice(
   pkg: QingzhiBackupPackage
 ): Promise<'shared' | 'downloaded' | 'cancelled'> {
+  const s = getStrings();
   const stamp = new Date().toISOString().slice(0, 10);
-  const filename = `轻纸本完整备份-${stamp}.json`;
+  const filename = `${s.backupFilePrefix}-${stamp}.json`;
   const jsonText = JSON.stringify(pkg);
   const blob = new Blob([jsonText], { type: 'application/json;charset=utf-8' });
 
@@ -199,7 +201,7 @@ export async function exportBackupToIcloudOrDevice(
       const file = new File([blob], filename, { type: 'application/json' });
       if (typeof navigator.canShare === 'function' && navigator.canShare({ files: [file] })) {
         await navigator.share({
-          title: '轻纸本完整备份',
+          title: s.backupShareTitle,
           files: [file],
         });
         return 'shared';
@@ -228,20 +230,21 @@ export async function exportBackupToIcloudOrDevice(
 }
 
 export function parseAndSanitizeBackupFile(rawText: string): QingzhiBackupPackage {
+  const s = getStrings();
   let parsed: unknown;
   try {
     parsed = JSON.parse(rawText);
   } catch {
-    throw new Error('这个文件不是轻纸本的备份包，请确认选的是之前导出的完整备份文件。');
+    throw new Error(s.backupErrNotJson);
   }
 
   if (!parsed || typeof parsed !== 'object') {
-    throw new Error('备份文件格式不对，请换一个正确的轻纸本备份文件。');
+    throw new Error(s.backupErrInvalidFormat);
   }
 
   const obj = parsed as Record<string, unknown>;
   if (obj.app !== 'qingzhi-note' || !Array.isArray(obj.notes)) {
-    throw new Error('没在文件里找到轻纸本的笔记内容，请确认没有选错文件。');
+    throw new Error(s.backupErrNoNotes);
   }
 
   const rawFolders = Array.isArray(obj.folders) ? obj.folders : [];
@@ -250,7 +253,7 @@ export function parseAndSanitizeBackupFile(rawText: string): QingzhiBackupPackag
     .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
     .map((f, idx) => {
       const rawName = typeof f.name === 'string' ? f.name.trim() : '';
-      const name = (rawName || `导入的文件夹 ${idx + 1}`).slice(0, MAX_FOLDER_NAME_LEN);
+      const name = (rawName || s.backupDefaultFolder(idx + 1)).slice(0, MAX_FOLDER_NAME_LEN);
       const rawColor = typeof f.color === 'string' ? f.color : '';
       const color = HEX_COLOR_RE.test(rawColor) ? rawColor : NOTEBOOK_COLORS[idx % NOTEBOOK_COLORS.length];
       const id = typeof f.id === 'string' && f.id.trim() ? f.id.trim().slice(0, 64) : `fld-${idx}`;
@@ -271,7 +274,7 @@ export function parseAndSanitizeBackupFile(rawText: string): QingzhiBackupPackag
     .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
     .map((nb, idx) => {
       const rawName = typeof nb.name === 'string' ? nb.name.trim() : '';
-      const name = (rawName || `导入的笔记本 ${idx + 1}`).slice(0, MAX_NOTEBOOK_NAME_LEN);
+      const name = (rawName || s.backupDefaultNotebook(idx + 1)).slice(0, MAX_NOTEBOOK_NAME_LEN);
       const rawColor = typeof nb.color === 'string' ? nb.color : '';
       const color = HEX_COLOR_RE.test(rawColor) ? rawColor : NOTEBOOK_COLORS[idx % NOTEBOOK_COLORS.length];
       const icon: NotebookIcon = isValidIcon(nb.icon) ? nb.icon : 'book';

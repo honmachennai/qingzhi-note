@@ -244,7 +244,19 @@ export function recognizeHeldShape(points: StrokePoint[]): SnappedShape | null {
   return null;
 }
 
-export function getShapeChineseName(kind: SnappedShape['kind']): string {
+export function getShapeName(kind: SnappedShape['kind'], locale: 'zh' | 'en' = 'zh'): string {
+  if (locale === 'en') {
+    switch (kind) {
+      case 'line':
+        return 'Line';
+      case 'arrow':
+        return 'Arrow';
+      case 'rect':
+        return 'Rectangle';
+      case 'ellipse':
+        return 'Circle';
+    }
+  }
   switch (kind) {
     case 'line':
       return '直线';
@@ -255,4 +267,8 @@ export function getShapeChineseName(kind: SnappedShape['kind']): string {
     case 'ellipse':
       return '圆形';
   }
+}
+
+export function getShapeChineseName(kind: SnappedShape['kind']): string {
+  return getShapeName(kind, 'zh');
 }

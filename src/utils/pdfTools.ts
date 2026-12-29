@@ -14,6 +14,7 @@ import {
   saveAssetDataUrl,
 } from './assetStore';
 import { renderPageToOffscreenCanvas } from './paperRenderer';
+import { getCurrentLocale, getStrings } from '../i18n';
 
 GlobalWorkerOptions.workerSrc = '/pdfjs/pdf.worker.min.mjs';
 
@@ -31,6 +32,7 @@ export async function importPdfFileToPages(
   file: File,
   onProgress?: (current: number, total: number) => void
 ): Promise<PdfImportResult> {
+  const s = getStrings();
   const arrayBuffer = await file.arrayBuffer();
   const pdfDocId = makeAssetId('pdf');
 
@@ -82,7 +84,7 @@ export async function importPdfFileToPages(
         bgAssetId,
         pdfDocId,
         pdfPageNum: pageNum,
-        label: `第 ${pageNum} 页`,
+        label: s.pdfPageLabel(pageNum),
       })
     );
   }
@@ -148,12 +150,13 @@ export async function importImageAsset(
   file: File,
   kind: 'page-bg' | 'template'
 ): Promise<{ assetId: string; logicalHeight: number; name: string }> {
+  const s = getStrings();
   const imgUrl = URL.createObjectURL(file);
   try {
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {
       const el = new Image();
       el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error('无法读取这张图片，请换一张再试。'));
+      el.onerror = () => reject(new Error(s.imgReadErr));
       el.src = imgUrl;
     });
 
@@ -174,7 +177,7 @@ export async function importImageAsset(
 
     const dataUrl = canvas.toDataURL('image/jpeg', 0.88);
     const assetId = makeAssetId(kind === 'template' ? 'tpl' : 'img');
-    const cleanName = file.name.replace(/\.[^.]+$/, '').slice(0, 24) || '自定义模板';
+    const cleanName = file.name.replace(/\.[^.]+$/, '').slice(0, 24) || s.imgDefaultTplName;
     await saveAssetDataUrl(assetId, kind, dataUrl, 'image/jpeg', cleanName);
 
     const logicalHeight = Math.max(
@@ -192,7 +195,7 @@ function canvasToPngBytes(canvas: HTMLCanvasElement): Promise<Uint8Array> {
     canvas.toBlob(
       (blob) => {
         if (!blob) {
-          reject(new Error('导出页面图像失败'));
+          reject(new Error(getStrings().canvasExportErr));
           return;
         }
         blob.arrayBuffer().then((ab) => resolve(new Uint8Array(ab)), reject);
@@ -207,7 +210,7 @@ function canvasToJpegBytes(canvas: HTMLCanvasElement, quality = 0.9): Promise<Ui
     canvas.toBlob(
       (blob) => {
         if (!blob) {
-          reject(new Error('导出页面图像失败'));
+          reject(new Error(getStrings().canvasExportErr));
           return;
         }
         blob.arrayBuffer().then((ab) => resolve(new Uint8Array(ab)), reject);
@@ -229,6 +232,8 @@ export async function exportAnnotatedPdf(
   theme: ThemeMode,
   onProgress?: (current: number, total: number) => void
 ): Promise<'shared' | 'downloaded' | 'cancelled'> {
+  const locale = getCurrentLocale();
+  const s = getStrings(locale);
   const outPdf = await PDFDocument.create();
   const loadedSourcePdfs = new Map<string, PDFDocument | null>();
 
@@ -270,6 +275,7 @@ export async function exportAnnotatedPdf(
         const overlayCanvas = renderPageToOffscreenCanvas(page, theme, null, {
           scale: 2,
           strokesOnly: true,
+          locale,
         });
         const pngBytes = await canvasToPngBytes(overlayCanvas);
         const pngImage = await outPdf.embedPng(pngBytes);
@@ -288,6 +294,7 @@ export async function exportAnnotatedPdf(
     const fullCanvas = renderPageToOffscreenCanvas(page, theme, bgImg, {
       scale: 1.8,
       strokesOnly: false,
+      locale,
     });
     const jpgBytes = await canvasToJpegBytes(fullCanvas, 0.9);
     const jpgImage = await outPdf.embedJpg(jpgBytes);
@@ -304,7 +311,7 @@ export async function exportAnnotatedPdf(
   }
 
   const pdfBytes = await outPdf.save();
-  const safeName = (title.trim() || '轻纸本笔记').replace(/[\\/:*?"<>|]/g, '_');
+  const safeName = (title.trim() || s.defaultPdfName).replace(/[\\/:*?"<>|]/g, '_');
   const filename = `${safeName}.pdf`;
   const blob = new Blob([new Uint8Array(pdfBytes)], { type: 'application/pdf' });
 

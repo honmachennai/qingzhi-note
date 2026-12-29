@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { CheckCircle2, Circle, Plus, X, ListTodo } from 'lucide-react';
 import type { ChecklistItem } from '../types';
+import { useI18n } from '../i18n';
 
 interface ChecklistPanelProps {
   items: ChecklistItem[];
@@ -8,6 +9,7 @@ interface ChecklistPanelProps {
 }
 
 export const ChecklistPanel: React.FC<ChecklistPanelProps> = ({ items, onChange }) => {
+  const { t } = useI18n();
   const [newText, setNewText] = useState('');
   const [expanded, setExpanded] = useState(items.length > 0);
 
@@ -56,21 +58,21 @@ export const ChecklistPanel: React.FC<ChecklistPanelProps> = ({ items, onChange 
           onClick={() => setExpanded(true)}
         >
           <ListTodo size={16} />
-          <span>加一条待办清单</span>
+          <span>{t.addChecklistBtn}</span>
         </button>
       </div>
     );
   }
 
   return (
-    <section className="checklist-panel" aria-label="待办清单">
+    <section className="checklist-panel" aria-label={t.checklistTitle}>
       <div className="checklist-header">
         <div className="checklist-title">
           <ListTodo size={16} />
-          <span>待办清单</span>
+          <span>{t.checklistTitle}</span>
           {items.length > 0 && (
             <span className="checklist-count">
-              已完成 {completedCount} / {items.length}
+              {t.checklistProgress(completedCount, items.length)}
             </span>
           )}
         </div>
@@ -83,7 +85,7 @@ export const ChecklistPanel: React.FC<ChecklistPanelProps> = ({ items, onChange 
               type="button"
               className="check-toggle"
               onClick={() => handleToggle(item.id)}
-              aria-label={item.done ? '取消完成' : '标记完成'}
+              aria-label={item.done ? t.unmarkDone : t.markDone}
             >
               {item.done ? <CheckCircle2 size={21} /> : <Circle size={21} />}
             </button>
@@ -92,13 +94,13 @@ export const ChecklistPanel: React.FC<ChecklistPanelProps> = ({ items, onChange 
               className="check-input"
               value={item.text}
               onChange={(e) => handleEdit(item.id, e.target.value)}
-              placeholder="待办事项…"
+              placeholder={t.checklistItemPlaceholder}
             />
             <button
               type="button"
               className="check-remove"
               onClick={() => handleDelete(item.id)}
-              aria-label="删除这一项"
+              aria-label={t.deleteItemAria}
             >
               <X size={16} />
             </button>
@@ -112,11 +114,11 @@ export const ChecklistPanel: React.FC<ChecklistPanelProps> = ({ items, onChange 
           className="checklist-new-input"
           value={newText}
           onChange={(e) => setNewText(e.target.value)}
-          placeholder="写一条要做的事，按回车添加…"
+          placeholder={t.checklistNewPlaceholder}
         />
         <button type="submit" className="checklist-add-btn" disabled={!newText.trim()}>
           <Plus size={18} />
-          <span>添加</span>
+          <span>{t.addBtn}</span>
         </button>
       </form>
     </section>

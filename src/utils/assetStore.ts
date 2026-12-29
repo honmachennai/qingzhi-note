@@ -1,3 +1,5 @@
+import { getCurrentLocale } from '../i18n';
+
 export type StoredAssetKind = 'page-bg' | 'pdf-file' | 'template';
 
 export interface StoredAssetRecord {
@@ -16,10 +18,14 @@ const STORE_NAME = 'assets';
 const dataUrlCache = new Map<string, string>();
 const imageCache = new Map<string, HTMLImageElement>();
 
+function localizedErr(zh: string, en: string): Error {
+  return new Error(getCurrentLocale() === 'en' ? en : zh);
+}
+
 function openAssetDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     if (typeof indexedDB === 'undefined') {
-      reject(new Error('当前浏览器不支持本地大文件存储。'));
+      reject(localizedErr('当前浏览器不支持本地大文件存储。', 'Local file storage is not supported in this browser.'));
       return;
     }
     const req = indexedDB.open(DB_NAME, 1);
@@ -30,7 +36,8 @@ function openAssetDb(): Promise<IDBDatabase> {
       }
     };
     req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error || new Error('打开本地媒体存储失败'));
+    req.onerror = () =>
+      reject(req.error || localizedErr('打开本地媒体存储失败', 'Could not open local media storage.'));
   });
 }
 
@@ -61,7 +68,8 @@ export async function saveAssetDataUrl(
     };
     store.put(record);
     tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error || new Error('保存页面底图失败'));
+    tx.onerror = () =>
+      reject(tx.error || localizedErr('保存页面底图失败', 'Could not save page image.'));
   });
 }
 
@@ -85,7 +93,8 @@ export async function saveAssetBlob(
     };
     store.put(record);
     tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error || new Error('保存文档失败'));
+    tx.onerror = () =>
+      reject(tx.error || localizedErr('保存文档失败', 'Could not save document locally.'));
   });
 }
 
@@ -239,7 +248,8 @@ function blobToDataUrl(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result || ''));
-    reader.onerror = () => reject(reader.error || new Error('读取文件失败'));
+    reader.onerror = () =>
+      reject(reader.error || localizedErr('读取文件失败', 'Could not read file.'));
     reader.readAsDataURL(blob);
   });
 }

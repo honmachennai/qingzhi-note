@@ -54,6 +54,7 @@ import {
   parseAndSanitizeBackupFile,
 } from './utils/backup';
 import { importPortableMediaAssets } from './utils/assetStore';
+import { getStrings, useI18n } from './i18n';
 
 function noteToDraft(note: Note): NoteDraft {
   const paperStyle = note.paperStyle || 'lined';
@@ -103,6 +104,7 @@ function collectDescendantFolderIds(rootId: string, folders: Folder[]): Set<stri
 }
 
 export const App: React.FC = () => {
+  const { locale, t } = useI18n();
   const [user, setUser] = useState<User | null>(null);
   const [folders, setFolders] = useState<Folder[]>([]);
   const [notebooks, setNotebooks] = useState<Notebook[]>([]);
@@ -208,7 +210,7 @@ export const App: React.FC = () => {
           setFolders(sortByCreated(items));
         },
         (err) => {
-          setBanner({ message: '读取文件夹列表时遇到问题，请刷新重试。' });
+          setBanner({ message: getStrings().errReadFolders });
           handleFirestoreError(err, OperationType.LIST, 'folders');
         }
       );
@@ -228,7 +230,7 @@ export const App: React.FC = () => {
           setNotebooks(sortByCreated(items));
         },
         (err) => {
-          setBanner({ message: '读取笔记本列表时遇到问题，请刷新重试。' });
+          setBanner({ message: getStrings().errReadNotebooks });
           handleFirestoreError(err, OperationType.LIST, 'notebooks');
         }
       );
@@ -252,7 +254,7 @@ export const App: React.FC = () => {
           }
         },
         (err) => {
-          setBanner({ message: '读取笔记列表时遇到问题，请刷新重试。' });
+          setBanner({ message: getStrings().errReadNotes });
           handleFirestoreError(err, OperationType.LIST, 'notes');
         }
       );
@@ -323,7 +325,7 @@ export const App: React.FC = () => {
           })
           .catch((err) => {
             setSaveStatus('dirty');
-            setBanner({ message: '联网同步时遇到问题，请刷新后重试保存。' });
+            setBanner({ message: getStrings().errSyncSave });
             handleFirestoreError(err, opType, docPath);
           });
         return;
@@ -338,7 +340,7 @@ export const App: React.FC = () => {
           return;
         }
         setSaveStatus('dirty');
-        setBanner({ message: '保存笔记时没成功，请检查网络后再点一次保存。' });
+        setBanner({ message: getStrings().errSaveNote });
         handleFirestoreError(err, opType, docPath);
       }
     },
@@ -462,7 +464,7 @@ export const App: React.FC = () => {
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
       resetLocal();
       delPromise.catch((err) => {
-        setBanner({ message: '联网同步删除时遇到问题，请刷新重试。' });
+        setBanner({ message: getStrings().errSyncDeleteNote });
         handleFirestoreError(err, OperationType.DELETE, `notes/${idToDelete}`);
       });
       return;
@@ -472,7 +474,7 @@ export const App: React.FC = () => {
       await delPromise;
       resetLocal();
     } catch (err) {
-      setBanner({ message: '删除笔记没有成功，请再试一次。' });
+      setBanner({ message: getStrings().errDeleteNote });
       handleFirestoreError(err, OperationType.DELETE, `notes/${idToDelete}`);
     }
   }, []);
@@ -497,7 +499,7 @@ export const App: React.FC = () => {
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
         setActiveFilter({ type: 'folder', id: newRef.id });
         writePromise.catch((err) => {
-          setBanner({ message: '联网同步新建文件夹时遇到问题，请刷新重试。' });
+          setBanner({ message: getStrings().errSyncCreateFolder });
           handleFirestoreError(err, OperationType.CREATE, `folders/${newRef.id}`);
         });
         return;
@@ -507,7 +509,7 @@ export const App: React.FC = () => {
         await writePromise;
         setActiveFilter({ type: 'folder', id: newRef.id });
       } catch (err) {
-        setBanner({ message: '新建文件夹时没成功，请再试一次。' });
+        setBanner({ message: getStrings().errCreateFolder });
         handleFirestoreError(err, OperationType.CREATE, `folders/${newRef.id}`);
       }
     },
@@ -522,7 +524,7 @@ export const App: React.FC = () => {
     });
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
       writePromise.catch((err) => {
-        setBanner({ message: '联网同步文件夹改名时遇到问题，请刷新重试。' });
+        setBanner({ message: getStrings().errSyncRenameFolder });
         handleFirestoreError(err, OperationType.UPDATE, `folders/${id}`);
       });
       return;
@@ -530,7 +532,7 @@ export const App: React.FC = () => {
     try {
       await writePromise;
     } catch (err) {
-      setBanner({ message: '修改文件夹名字没成功，请再试一次。' });
+      setBanner({ message: getStrings().errRenameFolder });
       handleFirestoreError(err, OperationType.UPDATE, `folders/${id}`);
     }
   }, []);
@@ -572,7 +574,7 @@ export const App: React.FC = () => {
 
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
         commitPromise.catch((err) => {
-          setBanner({ message: '联网同步删除文件夹时遇到问题，请刷新重试。' });
+          setBanner({ message: getStrings().errSyncDeleteFolder });
           handleFirestoreError(err, OperationType.DELETE, `folders/${id}`);
         });
         return;
@@ -581,7 +583,7 @@ export const App: React.FC = () => {
       try {
         await commitPromise;
       } catch (err) {
-        setBanner({ message: '删除文件夹时遇到问题，请再试一次。' });
+        setBanner({ message: getStrings().errDeleteFolder });
         handleFirestoreError(err, OperationType.DELETE, `folders/${id}`);
       }
     },
@@ -609,7 +611,7 @@ export const App: React.FC = () => {
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
         setActiveFilter({ type: 'notebook', id: newNbRef.id });
         writePromise.catch((err) => {
-          setBanner({ message: '联网同步新建笔记本时遇到问题，请刷新重试。' });
+          setBanner({ message: getStrings().errSyncCreateNotebook });
           handleFirestoreError(err, OperationType.CREATE, `notebooks/${newNbRef.id}`);
         });
         return;
@@ -619,7 +621,7 @@ export const App: React.FC = () => {
         await writePromise;
         setActiveFilter({ type: 'notebook', id: newNbRef.id });
       } catch (err) {
-        setBanner({ message: '新建笔记本时没成功，请再试一次。' });
+        setBanner({ message: getStrings().errCreateNotebook });
         handleFirestoreError(err, OperationType.CREATE, `notebooks/${newNbRef.id}`);
       }
     },
@@ -634,7 +636,7 @@ export const App: React.FC = () => {
     });
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
       writePromise.catch((err) => {
-        setBanner({ message: '联网同步笔记本改名时遇到问题，请刷新重试。' });
+        setBanner({ message: getStrings().errSyncRenameNotebook });
         handleFirestoreError(err, OperationType.UPDATE, `notebooks/${id}`);
       });
       return;
@@ -642,7 +644,7 @@ export const App: React.FC = () => {
     try {
       await writePromise;
     } catch (err) {
-      setBanner({ message: '修改笔记本名字没成功，请再试一次。' });
+      setBanner({ message: getStrings().errRenameNotebook });
       handleFirestoreError(err, OperationType.UPDATE, `notebooks/${id}`);
     }
   }, []);
@@ -658,7 +660,7 @@ export const App: React.FC = () => {
       });
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
         writePromise.catch((err) => {
-          setBanner({ message: '联网同步移动笔记本时遇到问题，请刷新重试。' });
+          setBanner({ message: getStrings().errSyncMoveNotebook });
           handleFirestoreError(err, OperationType.UPDATE, `notebooks/${id}`);
         });
         return;
@@ -666,7 +668,7 @@ export const App: React.FC = () => {
       try {
         await writePromise;
       } catch (err) {
-        setBanner({ message: '移动笔记本没成功，请再试一次。' });
+        setBanner({ message: getStrings().errMoveNotebook });
         handleFirestoreError(err, OperationType.UPDATE, `notebooks/${id}`);
       }
     },
@@ -704,7 +706,7 @@ export const App: React.FC = () => {
 
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
         commitPromise.catch((err) => {
-          setBanner({ message: '联网同步删除笔记本时遇到问题，请刷新重试。' });
+          setBanner({ message: getStrings().errSyncDeleteNotebook });
           handleFirestoreError(err, OperationType.DELETE, `notebooks/${id}`);
         });
         return;
@@ -713,7 +715,7 @@ export const App: React.FC = () => {
       try {
         await commitPromise;
       } catch (err) {
-        setBanner({ message: '删除笔记本时遇到问题，请再试一次。' });
+        setBanner({ message: getStrings().errDeleteNotebook });
         handleFirestoreError(err, OperationType.DELETE, `notebooks/${id}`);
       }
     },
@@ -722,36 +724,40 @@ export const App: React.FC = () => {
 
   // Backup & Restore
   const handleBackupAll = useCallback(() => {
+    const s = getStrings();
     const notebooksMap = Object.fromEntries(notebooks.map((nb) => [nb.id, nb.name]));
     const sections = notes.map((note, idx) => {
-      const nbName = note.notebookId ? notebooksMap[note.notebookId] || '未分类' : '随手记';
+      const nbName = note.notebookId
+        ? notebooksMap[note.notebookId] || s.txtUncategorized
+        : s.quickNotes;
       const checklist = parseChecklist(note.checklistJson);
       const pages = parsePages(note.drawingJson, note.paperStyle);
       const strokeTotal = countTotalStrokes(pages);
       const lines = [
-        `===== 第 ${idx + 1} 篇：${note.title || '未命名笔记'} =====`,
-        `所属本子：${nbName}${note.pinned ? '（已置顶）' : ''}`,
+        s.txtNoteHeader(idx + 1, note.title || s.untitledNote),
+        s.txtNotebookLine(nbName, note.pinned),
         '',
-        note.content || '（无正文文字）',
+        note.content || s.txtNoBody,
       ];
       if (checklist.length > 0) {
-        lines.push('', '待办清单：');
-        checklist.forEach((c) => lines.push(`${c.done ? '[已完成]' : '[未完成]'} ${c.text}`));
+        lines.push('', s.txtChecklistHeader);
+        checklist.forEach((c) => lines.push(`${c.done ? s.txtDoneTag : s.txtTodoTag} ${c.text}`));
       }
       if (strokeTotal > 0 || pages.length > 1) {
-        lines.push('', `（共 ${pages.length} 页手写/批注，合计 ${strokeTotal} 笔）`);
+        lines.push('', s.txtStrokesSummary(pages.length, strokeTotal));
       }
       return lines.join('\n');
     });
-    const text = `轻纸本 · 全部笔记备份（共 ${notes.length} 篇）\n导出日期：${new Date().toLocaleString('zh-CN')}\n\n${sections.join('\n\n')}\n`;
+    const dateStr = new Date().toLocaleString(locale === 'en' ? 'en-US' : 'zh-CN');
+    const text = `${s.txtExportBanner(notes.length, dateStr)}\n\n${sections.join('\n\n')}\n`;
     const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `轻纸本备份-${new Date().toISOString().slice(0, 10)}.txt`;
+    a.download = `${s.txtExportFilenamePrefix}-${new Date().toISOString().slice(0, 10)}.txt`;
     a.click();
     URL.revokeObjectURL(url);
-  }, [notebooks, notes]);
+  }, [locale, notebooks, notes]);
 
   const handleExportFullBackup = useCallback(async () => {
     const pkg = await buildBackupPackage(folders, notebooks, notes, {
@@ -770,7 +776,7 @@ export const App: React.FC = () => {
         pkg.notebooks.length === 0 &&
         pkg.notes.length === 0
       ) {
-        throw new Error('这个备份包里面没有可恢复的笔记内容。');
+        throw new Error(getStrings().backupEmptyPkgErr);
       }
 
       const activeUser = await ensureSignedInUser();
@@ -1020,12 +1026,12 @@ export const App: React.FC = () => {
   }, [notes, activeFilter, searchQuery, folders, notebooks]);
 
   const activeHeading = useMemo(() => {
-    if (activeFilter.type === 'all') return '全部笔记';
-    if (activeFilter.type === 'pinned') return '置顶收藏';
-    if (activeFilter.type === 'unfiled') return '随手记';
-    if (activeFilter.type === 'folder') return foldersById[activeFilter.id]?.name || '文件夹';
-    return notebooksById[activeFilter.id]?.name || '笔记本';
-  }, [activeFilter, foldersById, notebooksById]);
+    if (activeFilter.type === 'all') return t.allNotes;
+    if (activeFilter.type === 'pinned') return t.pinnedNotes;
+    if (activeFilter.type === 'unfiled') return t.quickNotes;
+    if (activeFilter.type === 'folder') return foldersById[activeFilter.id]?.name || t.folderFallback;
+    return notebooksById[activeFilter.id]?.name || t.notebookFallback;
+  }, [activeFilter, foldersById, notebooksById, t]);
 
   return (
     <div
@@ -1038,16 +1044,12 @@ export const App: React.FC = () => {
           {!isOnline ? (
             <>
               <WifiOff size={15} />
-              <span>
-                {user
-                  ? '当前已断网 · 你写下的笔记和白板会直接离线保存在平板里，恢复联网后自动同步'
-                  : '当前已断网 · 请在有网时登录一次账号，以后断网就能随时离线保存'}
-              </span>
+              <span>{user ? t.offlineSignedIn : t.offlineGuest}</span>
             </>
           ) : (
             <>
               <RefreshCw size={15} className="spin" />
-              <span>正在把离线写好的笔记同步回云端…</span>
+              <span>{t.syncingBack}</span>
             </>
           )}
         </div>
@@ -1065,7 +1067,7 @@ export const App: React.FC = () => {
                 rel="noopener noreferrer"
                 className="banner-link"
               >
-                <span>在新窗口打开并登录</span>
+                <span>{t.openInNewWindow}</span>
                 <ExternalLink size={14} />
               </a>
             )}
@@ -1074,7 +1076,7 @@ export const App: React.FC = () => {
             type="button"
             className="icon-tiny-btn"
             onClick={() => setBanner(null)}
-            aria-label="关闭提示"
+            aria-label={t.closeNotice}
           >
             <X size={16} />
           </button>
