@@ -1,0 +1,192 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// - Collection folders (ID: auto-generated) -> fields:
+//   ownerId: string (required, immutable, 1..128),
+//   name: string (required, 1..50),
+//   parentId: string (required, empty string or owned folder ID != self, 0..64, ^[a-zA-Z0-9_-]+$),
+//   color: string (required, 7-char hex #RRGGBB),
+//   createdAt: timestamp (required, immutable),
+//   updatedAt: timestamp (required)
+// - Collection notebooks (ID: auto-generated) -> fields:
+//   ownerId: string (required, immutable, 1..128),
+//   folderId: string (optional, empty string or owned folder ID, 0..64, ^[a-zA-Z0-9_-]+$),
+//   name: string (required, 1..50),
+//   color: string (required, 7-char hex #RRGGBB),
+//   icon: string (required, enum: book|leaf|star|lightbulb|check|pen|heart|folder),
+//   createdAt: timestamp (required, immutable),
+//   updatedAt: timestamp (required)
+// - Collection notes (ID: auto-generated) -> fields:
+//   ownerId: string (required, immutable, 1..128),
+//   notebookId: string (required, empty string or owned notebook ID, 0..64, ^[a-zA-Z0-9_-]+$),
+//   title: string (required, 0..120),
+//   content: string (required, 0..50000),
+//   checklistJson: string (required, 0..20000),
+//   drawingJson: string (required, 0..400000),
+//   paperStyle: string (required, enum: blank|lined|grid|dotted|cornell|custom),
+//   mode: string (required, enum: mixed|text|draw|whiteboard),
+//   pinned: bool (required),
+//   createdAt: timestamp (required, immutable),
+//   updatedAt: timestamp (required)
+//
+// Access Matrix:
+// - Collection folders:
+//   get/list: owner only (resource.data.ownerId == request.auth.uid)
+//   create: authenticated owner + owned parentId ref (!= self) + schema validation
+//   update: owner only + immutable(ownerId, createdAt) + owned parentId ref on change (!= self) + schema validation
+//   delete: owner only (resource.data.ownerId == request.auth.uid)
+// - Collection notebooks:
+//   get/list: owner only (resource.data.ownerId == request.auth.uid)
+//   create: authenticated owner + owned folderId ref (if present) + schema validation
+//   update: owner only + immutable(ownerId, createdAt) + owned folderId ref on change + schema validation
+//   delete: owner only (resource.data.ownerId == request.auth.uid)
+// - Collection notes:
+//   get/list: owner only (resource.data.ownerId == request.auth.uid)
+//   create: authenticated owner + owned notebookId ref + schema validation
+//   update: owner only + immutable(ownerId, createdAt) + owned notebookId ref on change + schema validation
+//   delete: owner only (resource.data.ownerId == request.auth.uid)
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isDocOwner() {
+      return isAuthenticated() && resource.data.ownerId == request.auth.uid;
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidRefIdString(val) {
+      return val is string
+        && val.size() <= 64
+        && (val == '' || val.matches('^[a-zA-Z0-9_-]+$'));
+    }
+
+    function isValidFolderRef(folderId) {
+      return folderId == ''
+        || (exists(/databases/$(database)/documents/folders/$(folderId))
+            && get(/databases/$(database)/documents/folders/$(folderId)).data.ownerId == request.auth.uid);
+    }
+
+    function isValidNotebookRef(notebookId) {
+      return notebookId == ''
+        || (exists(/databases/$(database)/documents/notebooks/$(notebookId))
+            && get(/databases/$(database)/documents/notebooks/$(notebookId)).data.ownerId == request.auth.uid);
+    }
+
+    function isValidFolder(data) {
+      return data.keys().hasAll(['ownerId', 'name', 'parentId', 'color', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'name', 'parentId', 'color', 'createdAt', 'updatedAt'])
+        && data.ownerId is string
+        && data.ownerId.size() >= 1
+        && data.ownerId.size() <= 128
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 50
+        && isValidRefIdString(data.parentId)
+        && data.color is string
+        && data.color.size() == 7
+        && data.color.matches('^#[0-9a-fA-F]{6}$')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNotebook(data) {
+      return data.keys().hasAll(['ownerId', 'name', 'color', 'icon', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'folderId', 'name', 'color', 'icon', 'createdAt', 'updatedAt'])
+        && data.ownerId is string
+        && data.ownerId.size() >= 1
+        && data.ownerId.size() <= 128
+        && (!('folderId' in data) || isValidRefIdString(data.folderId))
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 50
+        && data.color is string
+        && data.color.size() == 7
+        && data.color.matches('^#[0-9a-fA-F]{6}$')
+        && data.icon in ['book', 'leaf', 'star', 'lightbulb', 'check', 'pen', 'heart', 'folder']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNote(data) {
+      return data.keys().hasAll([
+          'ownerId', 'notebookId', 'title', 'content', 'checklistJson',
+          'drawingJson', 'paperStyle', 'mode', 'pinned', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'notebookId', 'title', 'content', 'checklistJson',
+          'drawingJson', 'paperStyle', 'mode', 'pinned', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId.size() >= 1
+        && data.ownerId.size() <= 128
+        && isValidRefIdString(data.notebookId)
+        && data.title is string
+        && data.title.size() <= 120
+        && data.content is string
+        && data.content.size() <= 50000
+        && data.checklistJson is string
+        && data.checklistJson.size() <= 20000
+        && data.drawingJson is string
+        && data.drawingJson.size() <= 400000
+        && data.paperStyle in ['blank', 'lined', 'grid', 'dotted', 'cornell', 'custom']
+        && data.mode in ['mixed', 'text', 'draw', 'whiteboard']
+        && data.pinned is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /folders/{folderId} {
+      allow get, list: if isDocOwner();
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.parentId != folderId
+        && isValidFolder(request.resource.data)
+        && isValidFolderRef(request.resource.data.parentId);
+      allow update: if isDocOwner()
+        && areImmutableFieldsUnchanged(['ownerId', 'createdAt'])
+        && request.resource.data.parentId != folderId
+        && isValidFolder(request.resource.data)
+        && (request.resource.data.parentId == resource.data.parentId
+            || isValidFolderRef(request.resource.data.parentId));
+      allow delete: if isDocOwner();
+    }
+
+    match /notebooks/{notebookId} {
+      allow get, list: if isDocOwner();
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidNotebook(request.resource.data)
+        && isValidFolderRef(request.resource.data.get('folderId', ''));
+      allow update: if isDocOwner()
+        && areImmutableFieldsUnchanged(['ownerId', 'createdAt'])
+        && isValidNotebook(request.resource.data)
+        && (request.resource.data.get('folderId', '') == resource.data.get('folderId', '')
+            || isValidFolderRef(request.resource.data.get('folderId', '')));
+      allow delete: if isDocOwner();
+    }
+
+    match /notes/{noteId} {
+      allow get, list: if isDocOwner();
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidNote(request.resource.data)
+        && isValidNotebookRef(request.resource.data.notebookId);
+      allow update: if isDocOwner()
+        && areImmutableFieldsUnchanged(['ownerId', 'createdAt'])
+        && isValidNote(request.resource.data)
+        && (request.resource.data.notebookId == resource.data.notebookId
+            || isValidNotebookRef(request.resource.data.notebookId));
+      allow delete: if isDocOwner();
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

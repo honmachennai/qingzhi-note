@@ -1,0 +1,175 @@
+{
+  "entities": {
+    "Folder": {
+      "title": "Folder",
+      "description": "A user-owned folder that can contain notebooks and nested subfolders.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the folder owner.",
+          "maxLength": 128
+        },
+        "name": {
+          "type": "string",
+          "description": "Display name of the folder.",
+          "minLength": 1,
+          "maxLength": 50
+        },
+        "parentId": {
+          "type": "string",
+          "description": "Optional parent folder document ID, or empty string for top-level folders.",
+          "maxLength": 64
+        },
+        "color": {
+          "type": "string",
+          "description": "Hex accent color for the folder icon.",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Firestore Timestamp when the folder was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Firestore Timestamp when the folder was last updated."
+        }
+      },
+      "required": ["ownerId", "name", "parentId", "color", "createdAt", "updatedAt"]
+    },
+    "Notebook": {
+      "title": "Notebook",
+      "description": "A user-owned notebook used to group personal notes, optionally nested inside a folder.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the notebook owner.",
+          "maxLength": 128
+        },
+        "folderId": {
+          "type": "string",
+          "description": "Optional parent folder document ID, or empty string for root-level notebooks.",
+          "maxLength": 64
+        },
+        "name": {
+          "type": "string",
+          "description": "Display name of the notebook.",
+          "minLength": 1,
+          "maxLength": 50
+        },
+        "color": {
+          "type": "string",
+          "description": "Hex accent color for the notebook marker.",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "icon": {
+          "type": "string",
+          "description": "Icon identifier for the notebook.",
+          "enum": ["book", "leaf", "star", "lightbulb", "check", "pen", "heart", "folder"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Firestore Timestamp when the notebook was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Firestore Timestamp when the notebook was last updated."
+        }
+      },
+      "required": ["ownerId", "name", "color", "icon", "createdAt", "updatedAt"]
+    },
+    "Note": {
+      "title": "Note",
+      "description": "A user-owned iPad note supporting typed text, checklists, vector handwriting strokes, and infinite whiteboards.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the note owner.",
+          "maxLength": 128
+        },
+        "notebookId": {
+          "type": "string",
+          "description": "Optional notebook document ID, or empty string for unfiled notes.",
+          "maxLength": 64
+        },
+        "title": {
+          "type": "string",
+          "description": "Note title.",
+          "maxLength": 120
+        },
+        "content": {
+          "type": "string",
+          "description": "Typed note body text.",
+          "maxLength": 50000
+        },
+        "checklistJson": {
+          "type": "string",
+          "description": "Serialized JSON array of checklist items.",
+          "maxLength": 20000
+        },
+        "drawingJson": {
+          "type": "string",
+          "description": "Serialized JSON document of multi-page vector handwriting strokes.",
+          "maxLength": 400000
+        },
+        "paperStyle": {
+          "type": "string",
+          "description": "Background paper pattern for writing and sketching.",
+          "enum": ["blank", "lined", "grid", "dotted", "cornell", "custom"]
+        },
+        "mode": {
+          "type": "string",
+          "description": "Editor layout mode.",
+          "enum": ["mixed", "text", "draw", "whiteboard"]
+        },
+        "pinned": {
+          "type": "boolean",
+          "description": "Whether the note is pinned to the top of the list."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Firestore Timestamp when the note was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Firestore Timestamp when the note was last modified."
+        }
+      },
+      "required": [
+        "ownerId",
+        "notebookId",
+        "title",
+        "content",
+        "checklistJson",
+        "drawingJson",
+        "paperStyle",
+        "mode",
+        "pinned",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/folders/{folderId}": {
+      "schema": "Folder",
+      "description": "Personal nested folders owned by each signed-in user."
+    },
+    "/notebooks/{notebookId}": {
+      "schema": "Notebook",
+      "description": "Personal notebooks owned by each signed-in user."
+    },
+    "/notes/{noteId}": {
+      "schema": "Note",
+      "description": "Personal notes with text, checklists, handwriting strokes, and whiteboards owned by each signed-in user."
+    }
+  }
+}
