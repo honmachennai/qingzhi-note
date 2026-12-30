@@ -29,6 +29,10 @@ import {
   Loader2,
   Sparkles,
   BookMarked,
+  LayoutGrid,
+  List,
+  Clock,
+  ArrowDownAZ,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import {
@@ -233,10 +237,49 @@ const MiniStrokePreview: React.FC<{
   );
 };
 
+export type ShelfViewMode = 'grid' | 'list';
+export type ShelfSortBy = 'recent' | 'name';
+
+const VIEW_STORAGE_KEY = 'qingzhi-shelf-view';
+const SORT_STORAGE_KEY = 'qingzhi-shelf-sort';
+
+function readStoredViewMode(): ShelfViewMode {
+  try {
+    const v = window.localStorage.getItem(VIEW_STORAGE_KEY);
+    if (v === 'list' || v === 'grid') return v;
+  } catch {
+    // ignore storage errors
+  }
+  return 'grid';
+}
+
+function readStoredSortBy(): ShelfSortBy {
+  try {
+    const v = window.localStorage.getItem(SORT_STORAGE_KEY);
+    if (v === 'name' || v === 'recent') return v;
+  } catch {
+    // ignore storage errors
+  }
+  return 'recent';
+}
+
+function getTimeMs(
+  item: { updatedAt?: { toMillis?: () => number } | null; createdAt?: { toMillis?: () => number } | null }
+): number {
+  if (item.updatedAt && typeof item.updatedAt.toMillis === 'function') {
+    return item.updatedAt.toMillis();
+  }
+  if (item.createdAt && typeof item.createdAt.toMillis === 'function') {
+    return item.createdAt.toMillis();
+  }
+  return 0;
+}
+
 interface NoteCoverCardProps {
   note: Note;
   notebook: Notebook | null;
   showNotebookTag: boolean;
+  viewMode: ShelfViewMode;
   menuOpen: boolean;
   confirmDelete: boolean;
   onOpen: () => void;
@@ -251,6 +294,7 @@ const NoteCoverCard: React.FC<NoteCoverCardProps> = ({
   note,
   notebook,
   showNotebookTag,
+  viewMode,
   menuOpen,
   confirmDelete,
   onOpen,
@@ -294,58 +338,136 @@ const NoteCoverCard: React.FC<NoteCoverCardProps> = ({
     ? 'cover-paper-whiteboard'
     : `cover-paper-${firstPage?.paperStyle || note.paperStyle || 'lined'}`;
 
+  const menuEl = (
+    <div className="shelf-card-menu-anchor">
+      <button
+        type="button"
+        className={`shelf-more-btn ${menuOpen ? 'open' : ''}`}
+        aria-label={t.shelfCardMoreAria}
+        onClick={(e) => {
+          e.stopPropagation();
+          onToggleMenu();
+        }}
+      >
+        <MoreHorizontal size={16} />
+      </button>
+
+      {menuOpen && (
+        <div className="shelf-card-popover" role="menu" onClick={(e) => e.stopPropagation()}>
+          <button type="button" className="more-menu-item" onClick={onOpen}>
+            <BookOpen size={15} />
+            <span>{t.shelfOpen}</span>
+          </button>
+          <button type="button" className="more-menu-item" onClick={onTogglePin}>
+            <Star size={15} fill={note.pinned ? 'currentColor' : 'none'} />
+            <span>{note.pinned ? t.unpinNote : t.pinNote}</span>
+          </button>
+          <button type="button" className="more-menu-item" onClick={onOpenMoveModal}>
+            <FolderInput size={15} />
+            <span>{t.shelfMoveToNotebook}</span>
+          </button>
+          <div className="more-menu-divider" />
+          {confirmDelete ? (
+            <button
+              type="button"
+              className="more-menu-item danger"
+              onClick={onConfirmDelete}
+            >
+              <Trash2 size={15} />
+              <span>{t.shelfConfirmDeleteShort}</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="more-menu-item danger"
+              onClick={onRequestDelete}
+            >
+              <Trash2 size={15} />
+              <span>{t.deleteNote}</span>
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+
+  if (viewMode === 'list') {
+    return (
+      <div className="shelf-list-item-wrap">
+        {menuEl}
+        <button type="button" className="shelf-list-row" onClick={onOpen}>
+          <div
+            className={`list-doc-thumb ${thumbUrl ? '' : paperStyleClass}`}
+            style={
+              !thumbUrl && firstPage?.paperColor
+                ? { backgroundColor: firstPage.paperColor }
+                : undefined
+            }
+          >
+            {thumbUrl ? (
+              <img src={thumbUrl} alt="" className="list-doc-thumb-img" loading="lazy" />
+            ) : isPdf ? (
+              <FileText size={17} color="#e5484d" />
+            ) : firstPage && firstPage.strokes.length > 0 ? (
+              <MiniStrokePreview
+                strokes={firstPage.strokes}
+                pageWidth={firstPage.width}
+                pageHeight={firstPage.height}
+                isWhiteboard={isWhiteboard}
+              />
+            ) : isWhiteboard ? (
+              <InfinityIcon size={16} color="#5856d6" />
+            ) : null}
+          </div>
+
+          <div className="list-row-main">
+            <div className="list-row-title-line">
+              <strong className="list-row-title">{note.title.trim() || t.untitledNote}</strong>
+              {note.pinned && <Star size={13} className="pin-star" fill="currentColor" />}
+              {isPdf && <span className="list-inline-badge badge-pdf">PDF</span>}
+              {!isPdf && isWhiteboard && (
+                <span className="list-inline-badge badge-board">{t.tagWhiteboard}</span>
+              )}
+            </div>
+            <div className="list-row-sub">
+              {showNotebookTag && notebook && (
+                <span className="caption-nb-chip">
+                  <i className="tag-dot" style={{ backgroundColor: notebook.color }} />
+                  <span>{notebook.name}</span>
+                </span>
+              )}
+              {pages.length > 1 && <span className="list-inline-pill">{t.tagPages(pages.length)}</span>}
+              {strokeCount > 0 && !isWhiteboard && (
+                <span className="list-inline-pill">
+                  <PenTool size={10} />
+                  {t.tagInk}
+                </span>
+              )}
+              {checklist.length > 0 && (
+                <span className="list-inline-pill">
+                  <CheckSquare size={10} />
+                  {checklist.filter((c) => c.done).length}/{checklist.length}
+                </span>
+              )}
+              {textSnippet && !isPdf && (
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 280 }}>
+                  {textSnippet}
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="list-row-right">
+            <span className="list-row-time">{formatRelativeTime(note.updatedAt, locale)}</span>
+          </div>
+        </button>
+      </div>
+    );
+  }
+
   return (
     <div className="shelf-card-wrap">
-      <div className="shelf-card-menu-anchor">
-        <button
-          type="button"
-          className={`shelf-more-btn ${menuOpen ? 'open' : ''}`}
-          aria-label={t.shelfCardMoreAria}
-          onClick={(e) => {
-            e.stopPropagation();
-            onToggleMenu();
-          }}
-        >
-          <MoreHorizontal size={16} />
-        </button>
-
-        {menuOpen && (
-          <div className="shelf-card-popover" role="menu" onClick={(e) => e.stopPropagation()}>
-            <button type="button" className="more-menu-item" onClick={onOpen}>
-              <BookOpen size={15} />
-              <span>{t.shelfOpen}</span>
-            </button>
-            <button type="button" className="more-menu-item" onClick={onTogglePin}>
-              <Star size={15} fill={note.pinned ? 'currentColor' : 'none'} />
-              <span>{note.pinned ? t.unpinNote : t.pinNote}</span>
-            </button>
-            <button type="button" className="more-menu-item" onClick={onOpenMoveModal}>
-              <FolderInput size={15} />
-              <span>{t.shelfMoveToNotebook}</span>
-            </button>
-            <div className="more-menu-divider" />
-            {confirmDelete ? (
-              <button
-                type="button"
-                className="more-menu-item danger"
-                onClick={onConfirmDelete}
-              >
-                <Trash2 size={15} />
-                <span>{t.shelfConfirmDeleteShort}</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="more-menu-item danger"
-                onClick={onRequestDelete}
-              >
-                <Trash2 size={15} />
-                <span>{t.deleteNote}</span>
-              </button>
-            )}
-          </div>
-        )}
-      </div>
+      {menuEl}
 
       <button type="button" className="shelf-card doc-card" onClick={onOpen}>
         <div
@@ -470,8 +592,29 @@ export const LibraryShelf: React.FC<LibraryShelfProps> = ({
   onSignIn,
   onSignOut,
 }) => {
-  const { t, toggleLocale } = useI18n();
+  const { locale, t, toggleLocale } = useI18n();
   const pdfPickerRef = useRef<HTMLInputElement | null>(null);
+
+  const [viewMode, setViewModeState] = useState<ShelfViewMode>(() => readStoredViewMode());
+  const [sortBy, setSortByState] = useState<ShelfSortBy>(() => readStoredSortBy());
+
+  const setViewMode = (next: ShelfViewMode) => {
+    setViewModeState(next);
+    try {
+      window.localStorage.setItem(VIEW_STORAGE_KEY, next);
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const setSortBy = (next: ShelfSortBy) => {
+    setSortByState(next);
+    try {
+      window.localStorage.setItem(SORT_STORAGE_KEY, next);
+    } catch {
+      // ignore storage errors
+    }
+  };
 
   // Active card popover menu
   const [openMenuKey, setOpenMenuKey] = useState<string | null>(null);
@@ -635,61 +778,77 @@ export const LibraryShelf: React.FC<LibraryShelfProps> = ({
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
 
-  // Items visible in current view
+  // Items visible in current view, sorted by Recent or Name
   const { visibleFolders, visibleNotebooks, visibleNotes } = useMemo(() => {
+    let fList: Folder[];
+    let nbList: Notebook[];
+    let nList: Note[];
+
     if (normalizedQuery) {
-      return {
-        visibleFolders: folders.filter((f) => f.name.toLowerCase().includes(normalizedQuery)),
-        visibleNotebooks: notebooks.filter((nb) => nb.name.toLowerCase().includes(normalizedQuery)),
-        visibleNotes: notes.filter(
-          (n) =>
-            n.title.toLowerCase().includes(normalizedQuery) ||
-            n.content.toLowerCase().includes(normalizedQuery) ||
-            n.checklistJson.toLowerCase().includes(normalizedQuery)
-        ),
-      };
+      fList = folders.filter((f) => f.name.toLowerCase().includes(normalizedQuery));
+      nbList = notebooks.filter((nb) => nb.name.toLowerCase().includes(normalizedQuery));
+      nList = notes.filter(
+        (n) =>
+          n.title.toLowerCase().includes(normalizedQuery) ||
+          n.content.toLowerCase().includes(normalizedQuery) ||
+          n.checklistJson.toLowerCase().includes(normalizedQuery)
+      );
+    } else if (location.type === 'pdfs') {
+      fList = [];
+      nbList = [];
+      nList = notes.filter((n) => hasPdfOrMediaPages(parsePages(n.drawingJson, n.paperStyle)));
+    } else if (location.type === 'pinned') {
+      fList = [];
+      nbList = [];
+      nList = notes.filter((n) => n.pinned);
+    } else if (location.type === 'folder') {
+      fList = stats.subFoldersByParent[location.id] || [];
+      nbList = stats.notebooksByFolder[location.id] || [];
+      nList = [];
+    } else if (location.type === 'notebook') {
+      fList = [];
+      nbList = [];
+      nList = notes.filter((n) => n.notebookId === location.id);
+    } else {
+      const validNbIds = new Set(notebooks.map((nb) => nb.id));
+      fList = stats.subFoldersByParent[''] || [];
+      nbList = stats.notebooksByFolder[''] || [];
+      nList = notes.filter((n) => !n.notebookId || !validNbIds.has(n.notebookId));
     }
 
-    if (location.type === 'pdfs') {
-      return {
-        visibleFolders: [] as Folder[],
-        visibleNotebooks: [] as Notebook[],
-        visibleNotes: notes.filter((n) => hasPdfOrMediaPages(parsePages(n.drawingJson, n.paperStyle))),
-      };
-    }
+    const collator = new Intl.Collator(locale === 'zh' ? 'zh-Hans-CN' : 'en', {
+      numeric: true,
+      sensitivity: 'base',
+    });
 
-    if (location.type === 'pinned') {
-      return {
-        visibleFolders: [] as Folder[],
-        visibleNotebooks: [] as Notebook[],
-        visibleNotes: notes.filter((n) => n.pinned),
-      };
-    }
+    const sortedFolders = [...fList].sort((a, b) =>
+      sortBy === 'name'
+        ? collator.compare(a.name, b.name)
+        : getTimeMs(b) - getTimeMs(a) || collator.compare(a.name, b.name)
+    );
 
-    if (location.type === 'folder') {
-      return {
-        visibleFolders: stats.subFoldersByParent[location.id] || [],
-        visibleNotebooks: stats.notebooksByFolder[location.id] || [],
-        visibleNotes: [] as Note[],
-      };
-    }
+    const sortedNotebooks = [...nbList].sort((a, b) =>
+      sortBy === 'name'
+        ? collator.compare(a.name, b.name)
+        : getTimeMs(b) - getTimeMs(a) || collator.compare(a.name, b.name)
+    );
 
-    if (location.type === 'notebook') {
-      return {
-        visibleFolders: [] as Folder[],
-        visibleNotebooks: [] as Notebook[],
-        visibleNotes: notes.filter((n) => n.notebookId === location.id),
-      };
-    }
+    const sortedNotes = [...nList].sort((a, b) => {
+      if (sortBy === 'name') {
+        const at = a.title.trim() || t.untitledNote;
+        const bt = b.title.trim() || t.untitledNote;
+        return collator.compare(at, bt);
+      }
+      if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+      return getTimeMs(b) - getTimeMs(a);
+    });
 
-    // Root Bookshelf ('all'): root folders + root notebooks + unfiled notes/PDFs
-    const validNbIds = new Set(notebooks.map((nb) => nb.id));
     return {
-      visibleFolders: stats.subFoldersByParent[''] || [],
-      visibleNotebooks: stats.notebooksByFolder[''] || [],
-      visibleNotes: notes.filter((n) => !n.notebookId || !validNbIds.has(n.notebookId)),
+      visibleFolders: sortedFolders,
+      visibleNotebooks: sortedNotebooks,
+      visibleNotes: sortedNotes,
     };
-  }, [folders, location, normalizedQuery, notebooks, notes, stats]);
+  }, [folders, locale, location, normalizedQuery, notebooks, notes, sortBy, stats, t.untitledNote]);
 
   const currentNotebookId = location.type === 'notebook' ? location.id : '';
   const currentFolderId = location.type === 'folder' ? location.id : '';
@@ -827,7 +986,10 @@ export const LibraryShelf: React.FC<LibraryShelfProps> = ({
     const st = stats.folderStats[folder.id] || { subs: 0, nbs: 0, notes: 0 };
 
     return (
-      <div key={folder.id} className="shelf-card-wrap">
+      <div
+        key={folder.id}
+        className={viewMode === 'list' ? 'shelf-list-item-wrap' : 'shelf-card-wrap'}
+      >
         <div className="shelf-card-menu-anchor">
           <button
             type="button"
@@ -912,31 +1074,61 @@ export const LibraryShelf: React.FC<LibraryShelfProps> = ({
           )}
         </div>
 
-        <button
-          type="button"
-          className="shelf-card folder-cover-card"
-          onClick={() => onNavigate({ type: 'folder', id: folder.id })}
-        >
-          <div
-            className="folder-cover-art"
-            style={{ ['--folder-tint' as string]: folder.color }}
+        {viewMode === 'list' ? (
+          <button
+            type="button"
+            className="shelf-list-row"
+            onClick={() => onNavigate({ type: 'folder', id: folder.id })}
           >
-            <div className="folder-tab-lip" />
-            <div className="folder-body-plate">
-              <div className="folder-center-emblem">
-                <FolderIcon size={32} strokeWidth={1.7} />
-              </div>
-              {st.notes > 0 && <span className="folder-count-pill">{st.notes}</span>}
+            <div
+              className="list-folder-thumb"
+              style={{ ['--folder-tint' as string]: folder.color }}
+              aria-hidden="true"
+            >
+              <FolderIcon size={20} strokeWidth={1.85} />
             </div>
-          </div>
 
-          <div className="shelf-card-caption">
-            <strong className="shelf-card-title">{folder.name}</strong>
-            <span className="shelf-card-sub">
-              {t.shelfFolderMeta(st.subs, st.nbs, st.notes)}
-            </span>
-          </div>
-        </button>
+            <div className="list-row-main">
+              <div className="list-row-title-line">
+                <strong className="list-row-title">{folder.name}</strong>
+              </div>
+              <div className="list-row-sub">
+                <span>{t.shelfFolderMeta(st.subs, st.nbs, st.notes)}</span>
+              </div>
+            </div>
+
+            <div className="list-row-right">
+              {st.notes > 0 && <span className="list-inline-pill">{st.notes}</span>}
+              <ChevronRight size={16} aria-hidden="true" />
+            </div>
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="shelf-card folder-cover-card"
+            onClick={() => onNavigate({ type: 'folder', id: folder.id })}
+          >
+            <div
+              className="folder-cover-art"
+              style={{ ['--folder-tint' as string]: folder.color }}
+            >
+              <div className="folder-tab-lip" />
+              <div className="folder-body-plate">
+                <div className="folder-center-emblem">
+                  <FolderIcon size={32} strokeWidth={1.7} />
+                </div>
+                {st.notes > 0 && <span className="folder-count-pill">{st.notes}</span>}
+              </div>
+            </div>
+
+            <div className="shelf-card-caption">
+              <strong className="shelf-card-title">{folder.name}</strong>
+              <span className="shelf-card-sub">
+                {t.shelfFolderMeta(st.subs, st.nbs, st.notes)}
+              </span>
+            </div>
+          </button>
+        )}
       </div>
     );
   };
@@ -949,11 +1141,14 @@ export const LibraryShelf: React.FC<LibraryShelfProps> = ({
     const parentFolder = nb.folderId ? foldersById[nb.folderId] : null;
 
     return (
-      <div key={nb.id} className="shelf-card-wrap">
+      <div
+        key={nb.id}
+        className={viewMode === 'list' ? 'shelf-list-item-wrap' : 'shelf-card-wrap'}
+      >
         <div className="shelf-card-menu-anchor">
           <button
             type="button"
-            className={`shelf-more-btn on-cover ${isMenuOpen ? 'open' : ''}`}
+            className={`shelf-more-btn ${viewMode === 'grid' ? 'on-cover ' : ''}${isMenuOpen ? 'open' : ''}`}
             aria-label={t.shelfCardMoreAria}
             onClick={(e) => {
               e.stopPropagation();
@@ -1030,37 +1225,73 @@ export const LibraryShelf: React.FC<LibraryShelfProps> = ({
           )}
         </div>
 
-        <button
-          type="button"
-          className="shelf-card notebook-cover-card"
-          onClick={() => onNavigate({ type: 'notebook', id: nb.id })}
-        >
-          <div
-            className="notebook-book-cover"
-            style={{ ['--book-color' as string]: nb.color }}
+        {viewMode === 'list' ? (
+          <button
+            type="button"
+            className="shelf-list-row"
+            onClick={() => onNavigate({ type: 'notebook', id: nb.id })}
           >
-            <div className="book-spine" aria-hidden="true" />
-            <div className="book-page-edge" aria-hidden="true" />
-            <div className="book-cover-inner">
-              <div className="book-label-plaque">
-                <span className="book-emblem" style={{ color: nb.color }}>
-                  {renderNotebookIcon(nb.icon, 20)}
-                </span>
-                <span className="book-plaque-title">{nb.name}</span>
-              </div>
-              <span className="book-cover-count">{count}</span>
+            <div
+              className="list-book-thumb"
+              style={{ ['--book-color' as string]: nb.color }}
+              aria-hidden="true"
+            >
+              <span className="list-book-thumb-badge" style={{ color: nb.color }}>
+                {renderNotebookIcon(nb.icon, 14)}
+              </span>
             </div>
-          </div>
 
-          <div className="shelf-card-caption">
-            <strong className="shelf-card-title">{nb.name}</strong>
-            <span className="shelf-card-sub">
-              {normalizedQuery && parentFolder
-                ? `${parentFolder.name} · ${t.shelfNotebookCount(count)}`
-                : t.shelfNotebookCount(count)}
-            </span>
-          </div>
-        </button>
+            <div className="list-row-main">
+              <div className="list-row-title-line">
+                <strong className="list-row-title">{nb.name}</strong>
+              </div>
+              <div className="list-row-sub">
+                <span>
+                  {normalizedQuery && parentFolder
+                    ? `${parentFolder.name} · ${t.shelfNotebookCount(count)}`
+                    : t.shelfNotebookCount(count)}
+                </span>
+              </div>
+            </div>
+
+            <div className="list-row-right">
+              <span className="list-inline-pill">{count}</span>
+              <ChevronRight size={16} aria-hidden="true" />
+            </div>
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="shelf-card notebook-cover-card"
+            onClick={() => onNavigate({ type: 'notebook', id: nb.id })}
+          >
+            <div
+              className="notebook-book-cover"
+              style={{ ['--book-color' as string]: nb.color }}
+            >
+              <div className="book-spine" aria-hidden="true" />
+              <div className="book-page-edge" aria-hidden="true" />
+              <div className="book-cover-inner">
+                <div className="book-label-plaque">
+                  <span className="book-emblem" style={{ color: nb.color }}>
+                    {renderNotebookIcon(nb.icon, 20)}
+                  </span>
+                  <span className="book-plaque-title">{nb.name}</span>
+                </div>
+                <span className="book-cover-count">{count}</span>
+              </div>
+            </div>
+
+            <div className="shelf-card-caption">
+              <strong className="shelf-card-title">{nb.name}</strong>
+              <span className="shelf-card-sub">
+                {normalizedQuery && parentFolder
+                  ? `${parentFolder.name} · ${t.shelfNotebookCount(count)}`
+                  : t.shelfNotebookCount(count)}
+              </span>
+            </div>
+          </button>
+        )}
       </div>
     );
   };
@@ -1364,44 +1595,137 @@ export const LibraryShelf: React.FC<LibraryShelfProps> = ({
             </div>
           </div>
 
+          {/* Sort & Grid/List View Controls */}
+          {!isCompletelyEmpty && (
+            <div className="shelf-toolbar-strip">
+              <div className="shelf-display-controls">
+                <div className="shelf-segmented" role="group" aria-label={t.shelfSortAria}>
+                  <button
+                    type="button"
+                    className={`shelf-seg-btn ${sortBy === 'recent' ? 'active' : ''}`}
+                    onClick={() => setSortBy('recent')}
+                    aria-pressed={sortBy === 'recent'}
+                  >
+                    <Clock size={14} />
+                    <span>{t.shelfSortRecent}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`shelf-seg-btn ${sortBy === 'name' ? 'active' : ''}`}
+                    onClick={() => setSortBy('name')}
+                    aria-pressed={sortBy === 'name'}
+                  >
+                    <ArrowDownAZ size={14} />
+                    <span>{t.shelfSortName}</span>
+                  </button>
+                </div>
+
+                <div className="shelf-segmented" role="group" aria-label={t.shelfViewAria}>
+                  <button
+                    type="button"
+                    className={`shelf-seg-btn ${viewMode === 'grid' ? 'active' : ''}`}
+                    onClick={() => setViewMode('grid')}
+                    aria-pressed={viewMode === 'grid'}
+                    title={t.shelfViewGrid}
+                  >
+                    <LayoutGrid size={14} />
+                    <span className="hide-on-phone">{t.shelfViewGrid}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`shelf-seg-btn ${viewMode === 'list' ? 'active' : ''}`}
+                    onClick={() => setViewMode('list')}
+                    aria-pressed={viewMode === 'list'}
+                    title={t.shelfViewList}
+                  >
+                    <List size={14} />
+                    <span className="hide-on-phone">{t.shelfViewList}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Guest unsaved draft banner card so guests never lose work when backing to shelf */}
           {!user && hasUnsavedDraftContent && isRootBookshelf && (
             <section className="shelf-section">
-              <div className="shelf-grid">
-                <button
-                  type="button"
-                  className="shelf-card draft-cover-card"
-                  onClick={onResumeUnsavedDraft}
-                >
-                  <div className="doc-cover cover-paper-lined draft-cover-glow">
-                    <div className="cover-badges-top">
-                      <span className="cover-badge badge-draft">
-                        <Sparkles size={11} />
-                        {t.shelfDraftBadge}
-                      </span>
-                    </div>
-                    <div className="doc-cover-text-layer">
-                      <p className="doc-cover-excerpt">
-                        {unsavedDraft.content.trim().slice(0, 110) || t.shelfDraftSub}
-                      </p>
-                    </div>
-                    {unsavedDraft.pages[0] && unsavedDraft.pages[0].strokes.length > 0 && (
-                      <MiniStrokePreview
-                        strokes={unsavedDraft.pages[0].strokes}
-                        pageWidth={unsavedDraft.pages[0].width}
-                        pageHeight={unsavedDraft.pages[0].height}
-                        isWhiteboard={unsavedDraft.mode === 'whiteboard'}
-                      />
-                    )}
+              {viewMode === 'list' ? (
+                <div className="shelf-list">
+                  <div className="shelf-list-item-wrap">
+                    <button
+                      type="button"
+                      className="shelf-list-row"
+                      onClick={onResumeUnsavedDraft}
+                    >
+                      <div className="list-doc-thumb cover-paper-lined draft-cover-glow">
+                        {unsavedDraft.pages[0] && unsavedDraft.pages[0].strokes.length > 0 ? (
+                          <MiniStrokePreview
+                            strokes={unsavedDraft.pages[0].strokes}
+                            pageWidth={unsavedDraft.pages[0].width}
+                            pageHeight={unsavedDraft.pages[0].height}
+                            isWhiteboard={unsavedDraft.mode === 'whiteboard'}
+                          />
+                        ) : (
+                          <Sparkles size={15} style={{ color: 'var(--accent)' }} />
+                        )}
+                      </div>
+                      <div className="list-row-main">
+                        <div className="list-row-title-line">
+                          <span className="list-inline-badge badge-draft">
+                            <Sparkles size={10} />
+                            {t.shelfDraftBadge}
+                          </span>
+                          <strong className="list-row-title">
+                            {unsavedDraft.title.trim() || t.untitledNote}
+                          </strong>
+                        </div>
+                        <div className="list-row-sub">
+                          <span>{t.shelfDraftSub}</span>
+                        </div>
+                      </div>
+                      <div className="list-row-right">
+                        <ChevronRight size={16} aria-hidden="true" />
+                      </div>
+                    </button>
                   </div>
-                  <div className="shelf-card-caption">
-                    <strong className="shelf-card-title">
-                      {unsavedDraft.title.trim() || t.untitledNote}
-                    </strong>
-                    <span className="shelf-card-sub">{t.shelfDraftSub}</span>
-                  </div>
-                </button>
-              </div>
+                </div>
+              ) : (
+                <div className="shelf-grid">
+                  <button
+                    type="button"
+                    className="shelf-card draft-cover-card"
+                    onClick={onResumeUnsavedDraft}
+                  >
+                    <div className="doc-cover cover-paper-lined draft-cover-glow">
+                      <div className="cover-badges-top">
+                        <span className="cover-badge badge-draft">
+                          <Sparkles size={11} />
+                          {t.shelfDraftBadge}
+                        </span>
+                      </div>
+                      <div className="doc-cover-text-layer">
+                        <p className="doc-cover-excerpt">
+                          {unsavedDraft.content.trim().slice(0, 110) || t.shelfDraftSub}
+                        </p>
+                      </div>
+                      {unsavedDraft.pages[0] && unsavedDraft.pages[0].strokes.length > 0 && (
+                        <MiniStrokePreview
+                          strokes={unsavedDraft.pages[0].strokes}
+                          pageWidth={unsavedDraft.pages[0].width}
+                          pageHeight={unsavedDraft.pages[0].height}
+                          isWhiteboard={unsavedDraft.mode === 'whiteboard'}
+                        />
+                      )}
+                    </div>
+                    <div className="shelf-card-caption">
+                      <strong className="shelf-card-title">
+                        {unsavedDraft.title.trim() || t.untitledNote}
+                      </strong>
+                      <span className="shelf-card-sub">{t.shelfDraftSub}</span>
+                    </div>
+                  </button>
+                </div>
+              )}
             </section>
           )}
 
@@ -1522,7 +1846,7 @@ export const LibraryShelf: React.FC<LibraryShelfProps> = ({
                     <h2>{t.shelfSectionFolders}</h2>
                     <span>{visibleFolders.length}</span>
                   </div>
-                  <div className="shelf-grid">
+                  <div className={viewMode === 'list' ? 'shelf-list' : 'shelf-grid'}>
                     {visibleFolders.map((f) =>
                       renderFolderCard(f, location.type === 'folder' ? currentFolderDepth + 1 : 0)
                     )}
@@ -1537,7 +1861,7 @@ export const LibraryShelf: React.FC<LibraryShelfProps> = ({
                     <h2>{t.shelfSectionNotebooks}</h2>
                     <span>{visibleNotebooks.length}</span>
                   </div>
-                  <div className="shelf-grid">
+                  <div className={viewMode === 'list' ? 'shelf-list' : 'shelf-grid'}>
                     {visibleNotebooks.map((nb) => renderNotebookCard(nb))}
                   </div>
                 </section>
@@ -1556,7 +1880,7 @@ export const LibraryShelf: React.FC<LibraryShelfProps> = ({
                       <span>{visibleNotes.length}</span>
                     </div>
                   )}
-                  <div className="shelf-grid">
+                  <div className={viewMode === 'list' ? 'shelf-list' : 'shelf-grid'}>
                     {visibleNotes.map((note) => {
                       const key = `n:${note.id}`;
                       const nb = note.notebookId ? notebooksById[note.notebookId] || null : null;
@@ -1565,6 +1889,7 @@ export const LibraryShelf: React.FC<LibraryShelfProps> = ({
                           key={note.id}
                           note={note}
                           notebook={nb}
+                          viewMode={viewMode}
                           showNotebookTag={
                             location.type === 'pdfs' ||
                             location.type === 'pinned' ||

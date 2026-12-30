@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useMemo } from 'react';
+import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import {
   Star,
   Trash2,
@@ -108,8 +108,13 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
   const [customTemplates, setCustomTemplates] = useState<StoredAssetRecord[]>([]);
   const [busyMessage, setBusyMessage] = useState<string | null>(null);
   const [editorNotice, setEditorNotice] = useState<string | null>(null);
+  const [swipeToast, setSwipeToast] = useState<string | null>(null);
+  const [pullUpState, setPullUpState] = useState<{ ready: boolean } | null>(null);
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const editorScrollRef = useRef<HTMLDivElement | null>(null);
+  const pageStripRef = useRef<HTMLDivElement | null>(null);
+  const swipeToastTimerRef = useRef<number | null>(null);
   const pdfInputRef = useRef<HTMLInputElement | null>(null);
   const photoPageInputRef = useRef<HTMLInputElement | null>(null);
   const customTemplateInputRef = useRef<HTMLInputElement | null>(null);
@@ -118,11 +123,33 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
   const safeIndex = Math.min(Math.max(draft.activePageIndex, 0), safePages.length - 1);
   const currentPage = safePages[safeIndex];
   const currentNotebook = notebooks.find((nb) => nb.id === draft.notebookId);
+  const isPagedCanvasMode = draft.mode === 'mixed' || draft.mode === 'draw';
+  const isLastPage = safeIndex === safePages.length - 1;
+  const canAddPage = safePages.length < MAX_PAGES_PER_NOTE;
 
   const totalEstimatedBytes = useMemo(
     () => serializePages(safePages).length,
     [safePages]
   );
+
+  const showSwipeToast = useCallback((msg: string) => {
+    setSwipeToast(msg);
+    if (swipeToastTimerRef.current !== null) {
+      window.clearTimeout(swipeToastTimerRef.current);
+    }
+    swipeToastTimerRef.current = window.setTimeout(() => {
+      swipeToastTimerRef.current = null;
+      setSwipeToast(null);
+    }, 1600);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (swipeToastTimerRef.current !== null) {
+        window.clearTimeout(swipeToastTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     setConfirmDelete(false);
@@ -130,10 +157,12 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
     setTemplateMenuOpen(false);
     setMoreMenuOpen(false);
     setEditorNotice(null);
+    setPullUpState(null);
   }, [isExistingNote]);
 
   useEffect(() => {
     setConfirmDeletePage(false);
+    setPullUpState(null);
   }, [safeIndex]);
 
   useEffect(() => {
@@ -217,7 +246,20 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
     }
   };
 
-  const handleAddBlankPageAfter = () => {
+  const scrollToNewPageTop = useCallback(() => {
+    window.requestAnimationFrame(() => {
+      const scrollEl = editorScrollRef.current;
+      const stripEl = pageStripRef.current;
+      if (scrollEl && stripEl) {
+        const topOffset = Math.max(0, stripEl.offsetTop - 14);
+        scrollEl.scrollTo({ top: topOffset, behavior: 'smooth' });
+      } else if (scrollEl) {
+        scrollEl.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    });
+  }, []);
+
+  const handleAddBlankPageAfter = (fromSwipe = false) => {
     if (safePages.length >= MAX_PAGES_PER_NOTE) {
       setEditorNotice(t.noticeMaxPages(MAX_PAGES_PER_NOTE));
       return;
@@ -238,7 +280,152 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
       activePageIndex: insertAt,
     });
     setEditorNotice(null);
+    if (fromSwipe) {
+      showSwipeToast(t.swipeAddedPageToast(insertAt + 1));
+      scrollToNewPageTop();
+    }
   };
+
+  const canPullUpAddRef = useRef(false);
+  const swipeAddPageRef = useRef<() => void>(() => {});
+
+  useEffect(() => {
+    canPullUpAddRef.current = isPagedCanvasMode && isLastPage && canAddPage && !busyMessage;
+  }, [busyMessage, canAddPage, isLastPage, isPagedCanvasMode]);
+
+  useEffect(() => {
+    swipeAddPageRef.current = () => handleAddBlankPageAfter(true);
+  });
+
+  // Pull up past the bottom of the last page to seamlessly append a new page
+  useEffect(() => {
+    const scrollEl = editorScrollRef.current;
+    if (!scrollEl) return;
+
+    let tracking = false;
+    let armed = false;
+    let startX = 0;
+    let startY = 0;
+    let anchorY = 0;
+    let pullReady = false;
+    let lastRenderedKey = '';
+
+    const updatePullUi = (next: { ready: boolean } | null) => {
+      const key = next ? (next.ready ? 'ready' : 'pull') : '';
+      if (key !== lastRenderedKey) {
+        lastRenderedKey = key;
+        setPullUpState(next);
+      }
+    };
+
+    const reset = () => {
+      tracking = false;
+      armed = false;
+      pullReady = false;
+      updatePullUi(null);
+    };
+
+    const isStylus = (touches: TouchList) => {
+      for (let i = 0; i < touches.length; i += 1) {
+        const touch = touches[i] as Touch & { touchType?: string };
+        if (touch.touchType === 'stylus') return true;
+      }
+      return false;
+    };
+
+    const isNearBottom = () =>
+      scrollEl.scrollTop + scrollEl.clientHeight >= scrollEl.scrollHeight - 12;
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (!canPullUpAddRef.current || e.touches.length !== 1 || isStylus(e.touches)) {
+        reset();
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      if (
+        target?.closest('textarea, input, select, canvas[data-finger-draw="true"], canvas[data-canvas-zoomed="true"]')
+      ) {
+        reset();
+        return;
+      }
+
+      tracking = true;
+      startX = e.touches[0].clientX;
+      startY = e.touches[0].clientY;
+      pullReady = false;
+      if (isNearBottom()) {
+        armed = true;
+        anchorY = startY;
+      } else {
+        armed = false;
+      }
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (!tracking) return;
+      if (!canPullUpAddRef.current || e.touches.length !== 1 || isStylus(e.touches)) {
+        reset();
+        return;
+      }
+
+      const curX = e.touches[0].clientX;
+      const curY = e.touches[0].clientY;
+      const absX = Math.abs(curX - startX);
+      const upDelta = startY - curY;
+
+      // Do not compete with horizontal page-flip/swipe-left gestures
+      if (absX > 22 && absX > Math.abs(upDelta) * 1.15) {
+        reset();
+        return;
+      }
+
+      if (!armed) {
+        if (upDelta > 16 && isNearBottom()) {
+          armed = true;
+          anchorY = curY;
+        }
+        return;
+      }
+
+      // If user scrolled back up away from bottom, disarm cleanly
+      if (!isNearBottom() && scrollEl.scrollTop + scrollEl.clientHeight < scrollEl.scrollHeight - 24) {
+        armed = false;
+        pullReady = false;
+        updatePullUi(null);
+        return;
+      }
+
+      const pullDist = anchorY - curY;
+      if (pullDist > 26) {
+        pullReady = pullDist >= 78;
+        updatePullUi({ ready: pullReady });
+      } else {
+        pullReady = false;
+        updatePullUi(null);
+      }
+    };
+
+    const finish = (cancelled: boolean) => {
+      if (!cancelled && tracking && armed && pullReady && canPullUpAddRef.current) {
+        swipeAddPageRef.current();
+      }
+      reset();
+    };
+
+    const onTouchEnd = () => finish(false);
+    const onTouchCancel = () => finish(true);
+
+    scrollEl.addEventListener('touchstart', onTouchStart, { passive: true });
+    scrollEl.addEventListener('touchmove', onTouchMove, { passive: true });
+    scrollEl.addEventListener('touchend', onTouchEnd, { passive: true });
+    scrollEl.addEventListener('touchcancel', onTouchCancel, { passive: true });
+    return () => {
+      scrollEl.removeEventListener('touchstart', onTouchStart);
+      scrollEl.removeEventListener('touchmove', onTouchMove);
+      scrollEl.removeEventListener('touchend', onTouchEnd);
+      scrollEl.removeEventListener('touchcancel', onTouchCancel);
+    };
+  }, []);
 
   const handleDeleteCurrentPage = () => {
     if (safePages.length <= 1) return;
@@ -773,6 +960,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
       )}
 
       <div
+        ref={editorScrollRef}
         className="editor-scroll"
         onClick={() => {
           if (templateMenuOpen) setTemplateMenuOpen(false);
@@ -830,9 +1018,9 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
             />
           )}
 
-          {(draft.mode === 'mixed' || draft.mode === 'draw') && (
+          {isPagedCanvasMode && (
             <>
-              <div className="page-strip-bar" aria-label={t.pageBarAria}>
+              <div ref={pageStripRef} className="page-strip-bar" aria-label={t.pageBarAria}>
                 <div className="page-nav-group">
                   <button
                     type="button"
@@ -886,8 +1074,8 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
                   <button
                     type="button"
                     className="page-action-pill accent"
-                    disabled={Boolean(busyMessage) || safePages.length >= MAX_PAGES_PER_NOTE}
-                    onClick={handleAddBlankPageAfter}
+                    disabled={Boolean(busyMessage) || !canAddPage}
+                    onClick={() => handleAddBlankPageAfter(false)}
                     title={t.addPageTitle}
                   >
                     <Plus size={15} />
@@ -937,13 +1125,60 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
                 page={currentPage}
                 theme={theme}
                 totalEstimatedBytes={totalEstimatedBytes}
+                canFlipPrev={safeIndex > 0}
+                canFlipNext={safeIndex < safePages.length - 1}
+                isLastPage={isLastPage}
+                canAddPage={canAddPage && !busyMessage}
                 onChangeStrokes={handleChangeStrokes}
                 onRelinkPdf={handleRelinkPdf}
+                onFlipPrev={() => {
+                  if (safeIndex > 0) {
+                    onChangeDraft({ activePageIndex: safeIndex - 1 });
+                    scrollToNewPageTop();
+                  }
+                }}
+                onFlipNext={() => {
+                  if (safeIndex < safePages.length - 1) {
+                    onChangeDraft({ activePageIndex: safeIndex + 1 });
+                    scrollToNewPageTop();
+                  }
+                }}
+                onSwipeAddPage={() => handleAddBlankPageAfter(true)}
               />
+
+              {isLastPage && canAddPage && (
+                <button
+                  type="button"
+                  className="last-page-swipe-hint"
+                  disabled={Boolean(busyMessage)}
+                  onClick={() => handleAddBlankPageAfter(true)}
+                >
+                  <Plus size={15} />
+                  <span>{t.swipeBottomAddHint}</span>
+                </button>
+              )}
             </>
           )}
         </div>
       </div>
+
+      {swipeToast && (
+        <div className="swipe-editor-toast" role="status" aria-live="polite">
+          <Plus size={14} />
+          <span>{swipeToast}</span>
+        </div>
+      )}
+
+      {pullUpState && (
+        <div
+          className={`swipe-bottom-pull-pill ${pullUpState.ready ? 'is-ready' : ''}`}
+          role="status"
+          aria-live="polite"
+        >
+          <Plus size={16} />
+          <span>{pullUpState.ready ? t.swipeAddReady : t.swipePullUpHint}</span>
+        </div>
+      )}
     </main>
   );
 };

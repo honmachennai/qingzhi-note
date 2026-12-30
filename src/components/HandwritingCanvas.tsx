@@ -21,6 +21,9 @@ import {
   Crosshair,
   Move,
   X,
+  ChevronLeft,
+  ChevronRight,
+  Plus,
 } from 'lucide-react';
 import {
   MAX_DRAWING_JSON_LEN,
@@ -55,8 +58,15 @@ interface HandwritingCanvasProps {
   theme: ThemeMode;
   totalEstimatedBytes: number;
   infinite?: boolean;
+  canFlipPrev?: boolean;
+  canFlipNext?: boolean;
+  isLastPage?: boolean;
+  canAddPage?: boolean;
   onChangeStrokes: (nextStrokes: DrawingStroke[]) => void;
   onRelinkPdf?: (file: File, pdfDocId: string) => Promise<void>;
+  onFlipPrev?: () => void;
+  onFlipNext?: () => void;
+  onSwipeAddPage?: () => void;
 }
 
 type ActiveTool = 'fountain' | 'ballpoint' | 'pencil' | 'highlighter' | 'eraser' | 'lasso' | 'pan';
@@ -158,8 +168,15 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
   theme,
   totalEstimatedBytes,
   infinite = false,
+  canFlipPrev = false,
+  canFlipNext = false,
+  isLastPage = false,
+  canAddPage = false,
   onChangeStrokes,
   onRelinkPdf,
+  onFlipPrev,
+  onFlipNext,
+  onSwipeAddPage,
 }) => {
   const { locale, t } = useI18n();
 
@@ -249,6 +266,10 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
   const [undoStack, setUndoStack] = useState<DrawingStroke[][]>([]);
   const [capacityHint, setCapacityHint] = useState<string | null>(null);
   const [floatingToast, setFloatingToast] = useState<string | null>(null);
+  const [edgeSwipe, setEdgeSwipe] = useState<{
+    dir: 'prev' | 'next' | 'add';
+    ready: boolean;
+  } | null>(null);
 
   const [bgImage, setBgImage] = useState<HTMLImageElement | null>(null);
   const [missingBg, setMissingBg] = useState<boolean>(false);
@@ -263,6 +284,15 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
   const undoStackRef = useRef(undoStack);
   const redoStackRef = useRef(redoStack);
   const onChangeStrokesRef = useRef(onChangeStrokes);
+  const swipePropsRef = useRef({
+    canFlipPrev,
+    canFlipNext,
+    isLastPage,
+    canAddPage,
+    onFlipPrev,
+    onFlipNext,
+    onSwipeAddPage,
+  });
 
   useEffect(() => {
     handDragRef.current = handDragPenWrite;
@@ -300,6 +330,18 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
   }, [onChangeStrokes]);
 
   useEffect(() => {
+    swipePropsRef.current = {
+      canFlipPrev,
+      canFlipNext,
+      isLastPage,
+      canAddPage,
+      onFlipPrev,
+      onFlipNext,
+      onSwipeAddPage,
+    };
+  }, [canFlipPrev, canFlipNext, isLastPage, canAddPage, onFlipPrev, onFlipNext, onSwipeAddPage]);
+
+  useEffect(() => {
     workingStrokesRef.current = page.strokes;
   }, [page.strokes]);
 
@@ -308,6 +350,7 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
     setRedoStack([]);
     setSelectedIds(new Set());
     setCapacityHint(null);
+    setEdgeSwipe(null);
   }, [page.id]);
 
   const showToast = useCallback((msg: string) => {
@@ -570,7 +613,7 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
 
   // Native iPadOS touch gestures:
   // - Stylus prevents scroll immediately so Apple Pencil writes cleanly
-  // - Page mode: 1-finger scrolls when handDragPenWrite ON, 2-finger pinch zooms
+  // - Page mode: 1-finger scrolls vertically, swipes horizontally to flip/add page when handDragPenWrite ON and zoom <= 1.05; 2-finger pinch zooms
   // - Infinite whiteboard mode: 1-finger free-pans 360° when handDragPenWrite ON, 2-finger pinch zooms & pans around midpoint
   // - Both modes: 2-finger quick tap = Undo, 3-finger quick tap = Redo
   useEffect(() => {
@@ -590,6 +633,30 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
     let camStartPanX = 0;
     let camStartPanY = 0;
     let camStartScale = 1;
+
+    // Single-finger horizontal page-flip & last-page swipe-add tracking
+    let swipeStartX = 0;
+    let swipeStartY = 0;
+    let swipeAxis: 'undecided' | 'horizontal' | 'vertical' = 'undecided';
+    let activeSwipeDir: 'prev' | 'next' | 'add' | null = null;
+    let activeSwipeReady = false;
+    let lastRenderedSwipeKey = '';
+
+    const updateEdgeSwipe = (next: { dir: 'prev' | 'next' | 'add'; ready: boolean } | null) => {
+      const nextKey = next ? `${next.dir}:${next.ready ? 1 : 0}` : '';
+      if (nextKey !== lastRenderedSwipeKey) {
+        lastRenderedSwipeKey = nextKey;
+        setEdgeSwipe(next);
+      }
+    };
+
+    const resetSwipe = () => {
+      swipeAxis = 'undecided';
+      activeSwipeDir = null;
+      activeSwipeReady = false;
+      updateEdgeSwipe(null);
+    };
+
     const startCoords = new Map<number, { x: number; y: number }>();
 
     const hasStylusTouch = (touches: TouchList): boolean => {
@@ -603,6 +670,7 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
     const onTouchStart = (e: TouchEvent) => {
       if (hasStylusTouch(e.touches)) {
         e.preventDefault();
+        resetSwipe();
         return;
       }
 
@@ -615,6 +683,18 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
         gestureMoved = false;
         gesturePinched = false;
         startCoords.clear();
+        if (!infiniteRef.current && handDragRef.current && zoomRef.current <= 1.05) {
+          swipeStartX = e.touches[0].clientX;
+          swipeStartY = e.touches[0].clientY;
+          swipeAxis = 'undecided';
+          activeSwipeDir = null;
+          activeSwipeReady = false;
+        } else {
+          swipeAxis = 'vertical';
+        }
+      } else if (e.touches.length >= 2) {
+        resetSwipe();
+        swipeAxis = 'vertical';
       }
       if (gestureStartTime === 0) gestureStartTime = Date.now();
 
@@ -660,6 +740,7 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
     const onTouchMove = (e: TouchEvent) => {
       if (hasStylusTouch(e.touches)) {
         e.preventDefault();
+        resetSwipe();
         return;
       }
 
@@ -685,8 +766,57 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
         return;
       }
 
+      // Single-finger horizontal page swipe (flip prev/next or add new page on last page)
+      if (
+        e.touches.length === 1 &&
+        maxTouchCount === 1 &&
+        !infiniteRef.current &&
+        handDragRef.current &&
+        zoomRef.current <= 1.05 &&
+        swipeAxis !== 'vertical'
+      ) {
+        const dx = e.touches[0].clientX - swipeStartX;
+        const dy = e.touches[0].clientY - swipeStartY;
+        const absX = Math.abs(dx);
+        const absY = Math.abs(dy);
+
+        if (swipeAxis === 'undecided') {
+          if (absY > 18 && absY >= absX * 0.9) {
+            swipeAxis = 'vertical';
+          } else if (absX > 24 && absX > absY * 1.4) {
+            swipeAxis = 'horizontal';
+          }
+        }
+
+        if (swipeAxis === 'horizontal') {
+          const sp = swipePropsRef.current;
+          if (dx > 0 && sp.canFlipPrev) {
+            e.preventDefault();
+            activeSwipeDir = 'prev';
+            activeSwipeReady = absX >= 68;
+            updateEdgeSwipe({ dir: 'prev', ready: activeSwipeReady });
+          } else if (dx < 0 && sp.canFlipNext) {
+            e.preventDefault();
+            activeSwipeDir = 'next';
+            activeSwipeReady = absX >= 68;
+            updateEdgeSwipe({ dir: 'next', ready: activeSwipeReady });
+          } else if (dx < 0 && sp.isLastPage && sp.canAddPage) {
+            e.preventDefault();
+            activeSwipeDir = 'add';
+            activeSwipeReady = absX >= 86;
+            updateEdgeSwipe({ dir: 'add', ready: activeSwipeReady });
+          } else {
+            activeSwipeDir = null;
+            activeSwipeReady = false;
+            updateEdgeSwipe(null);
+          }
+          return;
+        }
+      }
+
       if (e.touches.length === 2 && startPinchDist > 20) {
         e.preventDefault();
+        resetSwipe();
         const a = e.touches[0];
         const b = e.touches[1];
         const curDist = Math.hypot(b.clientX - a.clientX, b.clientY - a.clientY);
@@ -713,19 +843,36 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
         }
       } else if (e.touches.length >= 3) {
         e.preventDefault();
+        resetSwipe();
       }
     };
 
-    const onTouchEnd = (e: TouchEvent) => {
+    const finishTouchGesture = (e: TouchEvent, cancelled: boolean) => {
       if (e.touches.length > 0) return;
-      const elapsed = Date.now() - gestureStartTime;
-      if (!gestureMoved && !gesturePinched && elapsed > 0 && elapsed < 340) {
-        if (maxTouchCount === 2) {
-          handleUndo(true);
-        } else if (maxTouchCount === 3) {
-          handleRedo(true);
+
+      if (!cancelled) {
+        if (activeSwipeDir && activeSwipeReady && maxTouchCount === 1 && !gesturePinched) {
+          const sp = swipePropsRef.current;
+          if (activeSwipeDir === 'prev') {
+            sp.onFlipPrev?.();
+          } else if (activeSwipeDir === 'next') {
+            sp.onFlipNext?.();
+          } else if (activeSwipeDir === 'add') {
+            sp.onSwipeAddPage?.();
+          }
+        } else {
+          const elapsed = Date.now() - gestureStartTime;
+          if (!gestureMoved && !gesturePinched && elapsed > 0 && elapsed < 340) {
+            if (maxTouchCount === 2) {
+              handleUndo(true);
+            } else if (maxTouchCount === 3) {
+              handleRedo(true);
+            }
+          }
         }
       }
+
+      resetSwipe();
       gestureStartTime = 0;
       maxTouchCount = 0;
       gestureMoved = false;
@@ -734,15 +881,18 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
       startCoords.clear();
     };
 
+    const onTouchEnd = (e: TouchEvent) => finishTouchGesture(e, false);
+    const onTouchCancel = (e: TouchEvent) => finishTouchGesture(e, true);
+
     canvas.addEventListener('touchstart', onTouchStart, { passive: false });
     canvas.addEventListener('touchmove', onTouchMove, { passive: false });
     canvas.addEventListener('touchend', onTouchEnd, { passive: true });
-    canvas.addEventListener('touchcancel', onTouchEnd, { passive: true });
+    canvas.addEventListener('touchcancel', onTouchCancel, { passive: true });
     return () => {
       canvas.removeEventListener('touchstart', onTouchStart);
       canvas.removeEventListener('touchmove', onTouchMove);
       canvas.removeEventListener('touchend', onTouchEnd);
-      canvas.removeEventListener('touchcancel', onTouchEnd);
+      canvas.removeEventListener('touchcancel', onTouchCancel);
     };
   }, [handleRedo, handleUndo, redraw]);
 
@@ -1665,6 +1815,33 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
           </div>
         )}
 
+        {!infinite && edgeSwipe && (
+          <div
+            className={`swipe-edge-indicator ${
+              edgeSwipe.dir === 'prev' ? 'is-left' : 'is-right'
+            } ${edgeSwipe.dir === 'add' ? 'is-add' : ''} ${edgeSwipe.ready ? 'is-ready' : ''}`}
+            role="status"
+            aria-live="polite"
+          >
+            {edgeSwipe.dir === 'prev' ? (
+              <>
+                <ChevronLeft size={16} />
+                <span>{t.swipePrevReady}</span>
+              </>
+            ) : edgeSwipe.dir === 'next' ? (
+              <>
+                <span>{t.swipeNextReady}</span>
+                <ChevronRight size={16} />
+              </>
+            ) : (
+              <>
+                <Plus size={16} />
+                <span>{edgeSwipe.ready ? t.swipeAddReady : t.swipeAddPull}</span>
+              </>
+            )}
+          </div>
+        )}
+
         {infinite ? (
           <div ref={frameRef} className="infinite-board-frame">
             <canvas
@@ -1695,6 +1872,8 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
               <canvas
                 ref={canvasRef}
                 className="handwriting-canvas"
+                data-finger-draw={!handDragPenWrite ? 'true' : undefined}
+                data-canvas-zoomed={zoom > 1.05 ? 'true' : undefined}
                 style={{ touchAction: handDragPenWrite ? 'pan-x pan-y' : 'none' }}
                 onPointerDown={handlePointerDown}
                 onPointerMove={handlePointerMove}
