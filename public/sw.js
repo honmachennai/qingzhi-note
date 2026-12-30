@@ -1,4 +1,4 @@
-const CACHE_NAME = 'qingzhi-note-shell-v10';
+const CACHE_NAME = 'qingzhi-note-shell-v11';
 const SHELL_URLS = [
   '/',
   '/manifest.webmanifest',

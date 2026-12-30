@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState, useCallback } from 'react';
+import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import {
   PenTool,
   Pen,
@@ -53,8 +53,21 @@ import {
   type Bounds,
 } from '../utils/lasso';
 
+export type PageScrollDirection = 'vertical' | 'horizontal';
+
+interface HistoryEntry {
+  pageId: string;
+  strokes: DrawingStroke[];
+}
+
 interface HandwritingCanvasProps {
   page: NotebookPage;
+  pages?: NotebookPage[];
+  activePageIndex?: number;
+  noteSessionKey?: string;
+  scrollDirection?: PageScrollDirection;
+  scrollContainerRef?: React.RefObject<HTMLDivElement | null>;
+  scrollRequest?: { index: number; nonce: number } | null;
   theme: ThemeMode;
   totalEstimatedBytes: number;
   infinite?: boolean;
@@ -63,6 +76,8 @@ interface HandwritingCanvasProps {
   isLastPage?: boolean;
   canAddPage?: boolean;
   onChangeStrokes: (nextStrokes: DrawingStroke[]) => void;
+  onChangePageStrokes?: (pageId: string, nextStrokes: DrawingStroke[]) => void;
+  onActivePageChange?: (index: number) => void;
   onRelinkPdf?: (file: File, pdfDocId: string) => Promise<void>;
   onFlipPrev?: () => void;
   onFlipNext?: () => void;
@@ -163,8 +178,192 @@ function snapLineAxis(x1: number, y1: number, x2: number, y2: number): [number, 
   return [x2, y2];
 }
 
+interface PagedCanvasTileProps {
+  page: NotebookPage;
+  pageIndex: number;
+  totalPages: number;
+  isActive: boolean;
+  showPageHeader: boolean;
+  shouldMountCanvas: boolean;
+  zoom: number;
+  theme: ThemeMode;
+  handDragPenWrite: boolean;
+  registerSlot: (pageId: string, el: HTMLDivElement | null) => void;
+  registerCanvas: (pageId: string, el: HTMLCanvasElement | null) => void;
+  onBgImageReady: (pageId: string, img: HTMLImageElement | null) => void;
+  onRequestRedraw: (pageId: string) => void;
+  onPointerDown: (page: NotebookPage, pageIndex: number, e: React.PointerEvent<HTMLCanvasElement>) => void;
+  onPointerMove: (page: NotebookPage, e: React.PointerEvent<HTMLCanvasElement>) => void;
+  onPointerUp: (page: NotebookPage, e: React.PointerEvent<HTMLCanvasElement>) => void;
+  onRelinkPdf?: (file: File, pdfDocId: string) => Promise<void>;
+}
+
+const PagedCanvasTile: React.FC<PagedCanvasTileProps> = React.memo(
+  ({
+    page,
+    pageIndex,
+    totalPages,
+    isActive,
+    showPageHeader,
+    shouldMountCanvas,
+    zoom,
+    theme,
+    handDragPenWrite,
+    registerSlot,
+    registerCanvas,
+    onBgImageReady,
+    onRequestRedraw,
+    onPointerDown,
+    onPointerMove,
+    onPointerUp,
+    onRelinkPdf,
+  }) => {
+    const { t } = useI18n();
+    const frameRef = useRef<HTMLDivElement | null>(null);
+    const relinkInputRef = useRef<HTMLInputElement | null>(null);
+    const [hasBgImage, setHasBgImage] = useState(false);
+    const [missingBg, setMissingBg] = useState(false);
+
+    const logicalWidth = page.width || 1000;
+    const logicalHeight = page.height || 1280;
+
+    useEffect(() => {
+      if (!shouldMountCanvas) {
+        onBgImageReady(page.id, null);
+        return;
+      }
+      let cancelled = false;
+      if (!page.bgAssetId) {
+        setHasBgImage(false);
+        setMissingBg(false);
+        onBgImageReady(page.id, null);
+        return;
+      }
+      void loadAssetImage(page.bgAssetId).then((img) => {
+        if (cancelled) return;
+        if (img) {
+          setHasBgImage(true);
+          setMissingBg(false);
+          onBgImageReady(page.id, img);
+        } else {
+          setHasBgImage(false);
+          setMissingBg(true);
+          onBgImageReady(page.id, null);
+        }
+      });
+      return () => {
+        cancelled = true;
+      };
+    }, [onBgImageReady, page.bgAssetId, page.id, shouldMountCanvas]);
+
+    useEffect(() => {
+      if (!shouldMountCanvas) return;
+      const el = frameRef.current;
+      if (!el || typeof ResizeObserver === 'undefined') return;
+      const obs = new ResizeObserver(() => {
+        onRequestRedraw(page.id);
+      });
+      obs.observe(el);
+      return () => obs.disconnect();
+    }, [onRequestRedraw, page.id, shouldMountCanvas]);
+
+    const paperPalette = resolvePaperPalette(page.paperColor, theme);
+
+    return (
+      <div
+        ref={(el) => registerSlot(page.id, el)}
+        className="vertical-page-slot"
+        data-page-id={page.id}
+        data-page-index={pageIndex}
+      >
+        {showPageHeader && (
+          <div className={`vertical-page-meta ${isActive ? 'is-active' : ''}`}>
+            <span>{t.verticalPageBadge(pageIndex + 1, totalPages, page.label)}</span>
+          </div>
+        )}
+
+        {missingBg && (
+          <div className="relink-banner">
+            <span>
+              {t.relinkBannerMain}
+              {page.pdfDocId ? t.relinkBannerPdf : t.relinkBannerIcloud}
+            </span>
+            {page.pdfDocId && onRelinkPdf && (
+              <>
+                <input
+                  ref={relinkInputRef}
+                  type="file"
+                  accept="application/pdf,.pdf"
+                  className="hidden-file-input"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (file && page.pdfDocId) {
+                      void onRelinkPdf(file, page.pdfDocId);
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  className="solid-small-btn"
+                  onClick={() => relinkInputRef.current?.click()}
+                >
+                  <FileUp size={14} />
+                  <span>{t.relinkPdfBtn}</span>
+                </button>
+              </>
+            )}
+          </div>
+        )}
+
+        <div
+          ref={frameRef}
+          className={`canvas-frame ${isActive && showPageHeader ? 'is-active-page' : ''}`}
+          style={{
+            width: `${Math.round(zoom * 100)}%`,
+            aspectRatio: `${logicalWidth} / ${logicalHeight}`,
+            backgroundColor: paperPalette.bg,
+          }}
+        >
+          {shouldMountCanvas ? (
+            <>
+              <canvas
+                ref={(el) => registerCanvas(page.id, el)}
+                className="handwriting-canvas"
+                data-page-id={page.id}
+                data-finger-draw={!handDragPenWrite ? 'true' : undefined}
+                data-canvas-zoomed={zoom > 1.05 ? 'true' : undefined}
+                style={{ touchAction: handDragPenWrite ? 'pan-x pan-y' : 'none' }}
+                onPointerDown={(e) => onPointerDown(page, pageIndex, e)}
+                onPointerMove={(e) => onPointerMove(page, e)}
+                onPointerUp={(e) => onPointerUp(page, e)}
+                onPointerCancel={(e) => onPointerUp(page, e)}
+              />
+              {page.strokes.length === 0 && !hasBgImage && pageIndex === 0 && (
+                <div className="canvas-placeholder" aria-hidden="true">
+                  {handDragPenWrite ? t.placeholderPageHandDrag : t.placeholderPageFinger}
+                </div>
+              )}
+            </>
+          ) : (
+            <div className="canvas-virtual-placeholder" aria-hidden="true" />
+          )}
+        </div>
+      </div>
+    );
+  }
+);
+
+PagedCanvasTile.displayName = 'PagedCanvasTile';
+
 export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
   page,
+  pages,
+  activePageIndex = 0,
+  noteSessionKey,
+  scrollDirection = 'horizontal',
+  scrollContainerRef,
+  scrollRequest,
   theme,
   totalEstimatedBytes,
   infinite = false,
@@ -173,6 +372,8 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
   isLastPage = false,
   canAddPage = false,
   onChangeStrokes,
+  onChangePageStrokes,
+  onActivePageChange,
   onRelinkPdf,
   onFlipPrev,
   onFlipNext,
@@ -208,24 +409,40 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
     { value: 'dotted', label: t.lineDotted },
   ];
 
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const frameRef = useRef<HTMLDivElement | null>(null);
-  const relinkInputRef = useRef<HTMLInputElement | null>(null);
+  const isVerticalMulti =
+    !infinite && scrollDirection === 'vertical' && Boolean(pages && pages.length > 0);
+  const renderedPages = useMemo(
+    () => (isVerticalMulti && pages ? pages : [page]),
+    [isVerticalMulti, page, pages]
+  );
+
+  const toolbarStackRef = useRef<HTMLDivElement | null>(null);
+  const viewportWrapRef = useRef<HTMLDivElement | null>(null);
+  const infiniteCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const infiniteFrameRef = useRef<HTMLDivElement | null>(null);
+
+  const canvasMapRef = useRef<Map<string, HTMLCanvasElement>>(new Map());
+  const slotElMapRef = useRef<Map<string, HTMLDivElement>>(new Map());
+  const bgImageMapRef = useRef<Map<string, HTMLImageElement | null>>(new Map());
+  const pagesMapRef = useRef<Map<string, NotebookPage>>(new Map());
+  const workingStrokesMapRef = useRef<Map<string, DrawingStroke[]>>(new Map());
 
   const activeStrokeRef = useRef<DrawingStroke | null>(null);
+  const activeDrawingPageIdRef = useRef<string>(page.id);
   const isPointerDownRef = useRef(false);
   const erasedDuringDragRef = useRef(false);
-  const workingStrokesRef = useRef<DrawingStroke[]>(page.strokes);
   const lastBrushToolRef = useRef<'fountain' | 'ballpoint' | 'pencil' | 'highlighter'>('fountain');
 
-  // Lasso state refs
+  // Lasso state refs (scoped per page)
   const lassoPolygonRef = useRef<Array<[number, number]> | null>(null);
+  const lassoPageIdRef = useRef<string | null>(null);
   const lassoActionRef = useRef<
     | null
-    | { mode: 'draw-lasso' }
-    | { mode: 'move'; startX: number; startY: number; snapshot: DrawingStroke[] }
+    | { mode: 'draw-lasso'; pageId: string }
+    | { mode: 'move'; pageId: string; startX: number; startY: number; snapshot: DrawingStroke[] }
     | {
         mode: 'scale';
+        pageId: string;
         originX: number;
         originY: number;
         startDiag: number;
@@ -233,7 +450,9 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
       }
   >(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [selectedPageId, setSelectedPageId] = useState<string | null>(null);
   const selectedIdsRef = useRef<Set<string>>(selectedIds);
+  const selectedPageIdRef = useRef<string | null>(selectedPageId);
 
   // Infinite whiteboard camera (panX, panY in CSS pixels, scale 0.3..3.0)
   const [camera, setCamera] = useState<{ panX: number; panY: number; scale: number }>({
@@ -242,7 +461,12 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
     scale: 1,
   });
   const cameraRef = useRef(camera);
-  const panPointerRef = useRef<{ startClientX: number; startClientY: number; startPanX: number; startPanY: number } | null>(null);
+  const panPointerRef = useRef<{
+    startClientX: number;
+    startClientY: number;
+    startPanX: number;
+    startPanY: number;
+  } | null>(null);
 
   // Hold-to-snap auto shape timer & anchor
   const shapeHoldTimerRef = useRef<number | null>(null);
@@ -262,8 +486,8 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
   const [eraserAutoReturn, setEraserAutoReturn] = useState<boolean>(true);
   const [zoom, setZoom] = useState<number>(1);
 
-  const [redoStack, setRedoStack] = useState<DrawingStroke[][]>([]);
-  const [undoStack, setUndoStack] = useState<DrawingStroke[][]>([]);
+  const [redoStack, setRedoStack] = useState<HistoryEntry[]>([]);
+  const [undoStack, setUndoStack] = useState<HistoryEntry[]>([]);
   const [capacityHint, setCapacityHint] = useState<string | null>(null);
   const [floatingToast, setFloatingToast] = useState<string | null>(null);
   const [edgeSwipe, setEdgeSwipe] = useState<{
@@ -271,19 +495,24 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
     ready: boolean;
   } | null>(null);
 
-  const [bgImage, setBgImage] = useState<HTMLImageElement | null>(null);
-  const [missingBg, setMissingBg] = useState<boolean>(false);
+  // Virtualized canvas mounting set for long PDFs (> 8 pages)
+  const [observedPageIds, setObservedPageIds] = useState<Set<string>>(() => new Set());
+  const programmaticScrollUntilRef = useRef<number>(0);
 
-  const logicalWidth = page.width || 1000;
-  const logicalHeight = page.height || 1280;
-
-  // Refs synced for native touch/wheel/keyboard listeners
+  // Refs synced for native touch/wheel/keyboard/scroll listeners
   const handDragRef = useRef(handDragPenWrite);
   const zoomRef = useRef(zoom);
   const infiniteRef = useRef(infinite);
+  const scrollDirectionRef = useRef<PageScrollDirection>(scrollDirection);
+  const isVerticalMultiRef = useRef(isVerticalMulti);
+  const activePageIndexRef = useRef(activePageIndex);
+  const activePageIdRef = useRef(page.id);
   const undoStackRef = useRef(undoStack);
   const redoStackRef = useRef(redoStack);
   const onChangeStrokesRef = useRef(onChangeStrokes);
+  const onChangePageStrokesRef = useRef(onChangePageStrokes);
+  const onActivePageChangeRef = useRef(onActivePageChange);
+  const renderedPagesRef = useRef(renderedPages);
   const swipePropsRef = useRef({
     canFlipPrev,
     canFlipNext,
@@ -293,6 +522,26 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
     onFlipNext,
     onSwipeAddPage,
   });
+
+  // Synchronously keep page lookup maps fresh for pointer & redraw helpers
+  {
+    const nextPagesMap = new Map<string, NotebookPage>();
+    const validIds = new Set<string>();
+    for (const p of renderedPages) {
+      nextPagesMap.set(p.id, p);
+      validIds.add(p.id);
+      if (!(isPointerDownRef.current && activeDrawingPageIdRef.current === p.id)) {
+        workingStrokesMapRef.current.set(p.id, p.strokes);
+      }
+    }
+    for (const existingId of Array.from(workingStrokesMapRef.current.keys())) {
+      if (!validIds.has(existingId)) {
+        workingStrokesMapRef.current.delete(existingId);
+      }
+    }
+    pagesMapRef.current = nextPagesMap;
+    renderedPagesRef.current = renderedPages;
+  }
 
   useEffect(() => {
     handDragRef.current = handDragPenWrite;
@@ -310,12 +559,26 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
   }, [infinite, tool]);
 
   useEffect(() => {
+    scrollDirectionRef.current = scrollDirection;
+    isVerticalMultiRef.current = isVerticalMulti;
+  }, [isVerticalMulti, scrollDirection]);
+
+  useEffect(() => {
+    activePageIndexRef.current = activePageIndex;
+    activePageIdRef.current = page.id;
+  }, [activePageIndex, page.id]);
+
+  useEffect(() => {
     cameraRef.current = camera;
   }, [camera]);
 
   useEffect(() => {
     selectedIdsRef.current = selectedIds;
   }, [selectedIds]);
+
+  useEffect(() => {
+    selectedPageIdRef.current = selectedPageId;
+  }, [selectedPageId]);
 
   useEffect(() => {
     undoStackRef.current = undoStack;
@@ -330,6 +593,14 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
   }, [onChangeStrokes]);
 
   useEffect(() => {
+    onChangePageStrokesRef.current = onChangePageStrokes;
+  }, [onChangePageStrokes]);
+
+  useEffect(() => {
+    onActivePageChangeRef.current = onActivePageChange;
+  }, [onActivePageChange]);
+
+  useEffect(() => {
     swipePropsRef.current = {
       canFlipPrev,
       canFlipNext,
@@ -341,15 +612,18 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
     };
   }, [canFlipPrev, canFlipNext, isLastPage, canAddPage, onFlipPrev, onFlipNext, onSwipeAddPage]);
 
-  useEffect(() => {
-    workingStrokesRef.current = page.strokes;
-  }, [page.strokes]);
-
+  // Reset undo/redo/selection only when switching notes (keeps history when scrolling pages!)
   useEffect(() => {
     setUndoStack([]);
     setRedoStack([]);
     setSelectedIds(new Set());
+    setSelectedPageId(null);
     setCapacityHint(null);
+    setEdgeSwipe(null);
+  }, [noteSessionKey, infinite]);
+
+  // Clear horizontal edge indicator on page switch
+  useEffect(() => {
     setEdgeSwipe(null);
   }, [page.id]);
 
@@ -371,56 +645,70 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
     };
   }, []);
 
-  useEffect(() => {
-    let cancelled = false;
-    if (infinite || !page.bgAssetId) {
-      setBgImage(null);
-      setMissingBg(false);
-      return;
-    }
-    loadAssetImage(page.bgAssetId).then((img) => {
-      if (cancelled) return;
-      if (img) {
-        setBgImage(img);
-        setMissingBg(false);
-      } else {
-        setBgImage(null);
-        setMissingBg(true);
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [infinite, page.bgAssetId, page.id]);
-
-  const computeSelectionBounds = useCallback((strokeList: DrawingStroke[], ids: Set<string>): Bounds | null => {
-    if (ids.size === 0) return null;
-    const selected = strokeList.filter((s) => ids.has(s.id));
-    return getStrokesBounds(selected);
+  const getStrokesForPage = useCallback((targetPageId: string): DrawingStroke[] => {
+    return (
+      workingStrokesMapRef.current.get(targetPageId) ??
+      pagesMapRef.current.get(targetPageId)?.strokes ??
+      []
+    );
   }, []);
 
-  const redraw = useCallback(
-    (strokeList: DrawingStroke[], inProgress: DrawingStroke | null = null) => {
-      const canvas = canvasRef.current;
-      if (!canvas) return;
+  const applyPageStrokes = useCallback((targetPageId: string, next: DrawingStroke[]) => {
+    workingStrokesMapRef.current.set(targetPageId, next);
+    if (onChangePageStrokesRef.current && !infiniteRef.current) {
+      onChangePageStrokesRef.current(targetPageId, next);
+    } else {
+      onChangeStrokesRef.current(next);
+    }
+  }, []);
+
+  const computeSelectionBounds = useCallback(
+    (strokeList: DrawingStroke[], ids: Set<string>): Bounds | null => {
+      if (ids.size === 0) return null;
+      const selected = strokeList.filter((s) => ids.has(s.id));
+      return getStrokesBounds(selected);
+    },
+    []
+  );
+
+  const redrawPage = useCallback(
+    (
+      targetPageId: string,
+      strokeListOverride?: DrawingStroke[],
+      inProgress: DrawingStroke | null = null
+    ) => {
+      const targetPage = pagesMapRef.current.get(targetPageId);
+      const canvas = infiniteRef.current
+        ? infiniteCanvasRef.current
+        : canvasMapRef.current.get(targetPageId);
+      if (!canvas || !targetPage) return;
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
 
+      const strokeList = strokeListOverride ?? getStrokesForPage(targetPageId);
+      const logicalW = targetPage.width || 1000;
+      const logicalH = targetPage.height || 1280;
+
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const displayW = canvas.clientWidth || logicalWidth;
-      const displayH = canvas.clientHeight || logicalHeight;
+      const displayW = canvas.clientWidth || logicalW;
+      const displayH = canvas.clientHeight || logicalH;
       const targetW = Math.round(displayW * dpr);
       const targetH = Math.round(displayH * dpr);
+      if (targetW === 0 || targetH === 0) return;
 
       if (canvas.width !== targetW || canvas.height !== targetH) {
         canvas.width = targetW;
         canvas.height = targetH;
       }
 
-      const palette = resolvePaperPalette(page.paperColor, theme);
-      const selBounds = computeSelectionBounds(strokeList, selectedIdsRef.current);
+      const palette = resolvePaperPalette(targetPage.paperColor, theme);
+      const showSelectionOnThisPage = selectedPageIdRef.current === targetPageId;
+      const selBounds = showSelectionOnThisPage
+        ? computeSelectionBounds(strokeList, selectedIdsRef.current)
+        : null;
+      const lassoPoly = lassoPageIdRef.current === targetPageId ? lassoPolygonRef.current : null;
 
-      if (infinite) {
+      if (infiniteRef.current) {
         const cam = cameraRef.current;
         const scaledPanX = cam.panX * dpr;
         const scaledPanY = cam.panY * dpr;
@@ -433,124 +721,291 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
           scaledPanX,
           scaledPanY,
           totalScale,
-          page.paperStyle,
-          page.paperColor,
+          targetPage.paperStyle,
+          targetPage.paperColor,
           theme
         );
 
         ctx.setTransform(totalScale, 0, 0, totalScale, scaledPanX, scaledPanY);
         renderStrokesLayered(ctx, strokeList, palette.isDark, inProgress);
-        drawLassoOverlay(ctx, lassoPolygonRef.current, selBounds, cam.scale);
+        drawLassoOverlay(ctx, lassoPoly, selBounds, cam.scale);
         return;
       }
 
-      const scaleX = targetW / logicalWidth;
-      const scaleY = targetH / logicalHeight;
+      const bgImg = bgImageMapRef.current.get(targetPageId) || null;
+      const scaleX = targetW / logicalW;
+      const scaleY = targetH / logicalH;
       ctx.setTransform(scaleX, 0, 0, scaleY, 0, 0);
 
       drawPaperTemplate(
         ctx,
-        logicalWidth,
-        logicalHeight,
-        page.paperStyle,
-        page.paperColor,
+        logicalW,
+        logicalH,
+        targetPage.paperStyle,
+        targetPage.paperColor,
         theme,
-        bgImage,
+        bgImg,
         locale
       );
 
-      const darkPaper = !bgImage && palette.isDark;
+      const darkPaper = !bgImg && palette.isDark;
       renderStrokesLayered(ctx, strokeList, darkPaper, inProgress);
-      drawLassoOverlay(ctx, lassoPolygonRef.current, selBounds, 1);
+      drawLassoOverlay(ctx, lassoPoly, selBounds, 1);
     },
-    [
-      bgImage,
-      computeSelectionBounds,
-      infinite,
-      locale,
-      logicalHeight,
-      logicalWidth,
-      page.paperColor,
-      page.paperStyle,
-      theme,
-    ]
+    [computeSelectionBounds, getStrokesForPage, locale, theme]
   );
 
+  const redrawAllMounted = useCallback(() => {
+    if (infiniteRef.current) {
+      redrawPage(
+        activePageIdRef.current,
+        undefined,
+        activeDrawingPageIdRef.current === activePageIdRef.current ? activeStrokeRef.current : null
+      );
+      return;
+    }
+    for (const pageId of canvasMapRef.current.keys()) {
+      const inProg = activeDrawingPageIdRef.current === pageId ? activeStrokeRef.current : null;
+      redrawPage(pageId, undefined, inProg);
+    }
+  }, [redrawPage]);
+
   useEffect(() => {
-    redraw(page.strokes, activeStrokeRef.current);
+    redrawAllMounted();
   }, [
-    page.strokes,
-    page.paperStyle,
-    page.paperColor,
+    renderedPages,
     theme,
     locale,
-    bgImage,
-    logicalHeight,
     zoom,
     camera,
     infinite,
     selectedIds,
-    redraw,
+    selectedPageId,
+    redrawAllMounted,
   ]);
 
+  // Infinite whiteboard ResizeObserver
   useEffect(() => {
-    const el = frameRef.current;
+    if (!infinite) return;
+    const el = infiniteFrameRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
     const obs = new ResizeObserver(() => {
-      redraw(workingStrokesRef.current, activeStrokeRef.current);
+      redrawPage(activePageIdRef.current, undefined, activeStrokeRef.current);
     });
     obs.observe(el);
     return () => obs.disconnect();
-  }, [redraw]);
+  }, [infinite, redrawPage]);
+
+  const registerSlot = useCallback((pageId: string, el: HTMLDivElement | null) => {
+    if (el) {
+      slotElMapRef.current.set(pageId, el);
+    } else {
+      slotElMapRef.current.delete(pageId);
+    }
+  }, []);
+
+  const registerCanvas = useCallback(
+    (pageId: string, el: HTMLCanvasElement | null) => {
+      if (el) {
+        canvasMapRef.current.set(pageId, el);
+        window.requestAnimationFrame(() => redrawPage(pageId));
+      } else {
+        canvasMapRef.current.delete(pageId);
+      }
+    },
+    [redrawPage]
+  );
+
+  const handleBgImageReady = useCallback(
+    (pageId: string, img: HTMLImageElement | null) => {
+      bgImageMapRef.current.set(pageId, img);
+      redrawPage(pageId);
+    },
+    [redrawPage]
+  );
+
+  const handleTileRequestRedraw = useCallback(
+    (pageId: string) => {
+      const inProg = activeDrawingPageIdRef.current === pageId ? activeStrokeRef.current : null;
+      redrawPage(pageId, undefined, inProg);
+    },
+    [redrawPage]
+  );
+
+  // Lazy virtualized mounting for long PDFs (> 8 pages) in vertical mode
+  useEffect(() => {
+    if (!isVerticalMulti || renderedPages.length <= 8) return;
+    const rootEl = scrollContainerRef?.current || null;
+    if (typeof IntersectionObserver === 'undefined') return;
+
+    const obs = new IntersectionObserver(
+      (entries) => {
+        setObservedPageIds((prev) => {
+          const next = new Set(prev);
+          let changed = false;
+          for (const entry of entries) {
+            const pid = (entry.target as HTMLElement).dataset.pageId;
+            if (!pid) continue;
+            if (entry.isIntersecting) {
+              if (!next.has(pid)) {
+                next.add(pid);
+                changed = true;
+              }
+            } else if (next.has(pid)) {
+              next.delete(pid);
+              changed = true;
+            }
+          }
+          return changed ? next : prev;
+        });
+      },
+      { root: rootEl, rootMargin: '1200px 0px' }
+    );
+
+    for (const p of renderedPages) {
+      const el = slotElMapRef.current.get(p.id);
+      if (el) obs.observe(el);
+    }
+
+    return () => obs.disconnect();
+  }, [isVerticalMulti, renderedPages, scrollContainerRef]);
+
+  // Smoothly track which page is in view while scrolling vertically
+  useEffect(() => {
+    if (!isVerticalMulti || renderedPages.length <= 1) return;
+    const scrollEl = scrollContainerRef?.current;
+    if (!scrollEl) return;
+
+    let rafId: number | null = null;
+
+    const computeVisiblePage = () => {
+      rafId = null;
+      if (Date.now() < programmaticScrollUntilRef.current) return;
+
+      const list = renderedPagesRef.current;
+      if (list.length <= 1) return;
+      const containerRect = scrollEl.getBoundingClientRect();
+      const stickyH = toolbarStackRef.current?.offsetHeight || 0;
+      const probeY = containerRect.top + stickyH + Math.min((containerRect.height - stickyH) * 0.32, 220);
+
+      let bestIdx = activePageIndexRef.current;
+      let bestDist = Infinity;
+
+      for (let i = 0; i < list.length; i += 1) {
+        const el = slotElMapRef.current.get(list[i].id);
+        if (!el) continue;
+        const rect = el.getBoundingClientRect();
+        if (probeY >= rect.top && probeY <= rect.bottom) {
+          bestIdx = i;
+          bestDist = 0;
+          break;
+        }
+        const center = (rect.top + rect.bottom) / 2;
+        const dist = Math.abs(center - probeY);
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestIdx = i;
+        }
+      }
+
+      if (bestIdx !== activePageIndexRef.current) {
+        onActivePageChangeRef.current?.(bestIdx);
+      }
+    };
+
+    const onScroll = () => {
+      if (rafId === null) {
+        rafId = window.requestAnimationFrame(computeVisiblePage);
+      }
+    };
+
+    scrollEl.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      scrollEl.removeEventListener('scroll', onScroll);
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+    };
+  }, [isVerticalMulti, renderedPages.length, scrollContainerRef]);
+
+  // Explicit programmatic smooth scroll when clicking Prev/Next, Jump Pill, or Adding a new page
+  useEffect(() => {
+    if (!scrollRequest || !isVerticalMulti) return;
+    const scrollEl = scrollContainerRef?.current;
+    const targetPage = renderedPagesRef.current[scrollRequest.index];
+    if (!scrollEl || !targetPage) return;
+
+    window.requestAnimationFrame(() => {
+      const slotEl = slotElMapRef.current.get(targetPage.id);
+      if (!slotEl) return;
+      const containerRect = scrollEl.getBoundingClientRect();
+      const slotRect = slotEl.getBoundingClientRect();
+      const stickyH = toolbarStackRef.current?.offsetHeight || 0;
+      const targetTop = Math.max(0, scrollEl.scrollTop + (slotRect.top - containerRect.top) - stickyH - 12);
+      programmaticScrollUntilRef.current = Date.now() + 550;
+      scrollEl.scrollTo({ top: targetTop, behavior: 'smooth' });
+    });
+  }, [isVerticalMulti, scrollContainerRef, scrollRequest]);
 
   const handleUndo = useCallback(
     (fromGesture = false) => {
       const s = getStrings();
       const stack = undoStackRef.current;
-      if (stack.length === 0) {
+      let idx = stack.length - 1;
+      while (idx >= 0 && !pagesMapRef.current.has(stack[idx].pageId)) {
+        idx -= 1;
+      }
+      if (idx < 0) {
         if (fromGesture) showToast(s.toastNoUndo);
         return;
       }
-      const previous = stack[stack.length - 1];
-      setUndoStack((prev) => prev.slice(0, -1));
-      setRedoStack((prev) => [...prev, workingStrokesRef.current]);
-      workingStrokesRef.current = previous;
+      const entry = stack[idx];
+      const currentForPage = getStrokesForPage(entry.pageId);
+      setUndoStack((prev) => prev.slice(0, idx));
+      setRedoStack((prev) => [...prev, { pageId: entry.pageId, strokes: currentForPage }]);
       setSelectedIds(new Set());
-      onChangeStrokesRef.current(previous);
+      setSelectedPageId(null);
+      applyPageStrokes(entry.pageId, entry.strokes);
+      redrawPage(entry.pageId, entry.strokes, null);
       if (fromGesture) showToast(s.toastGestureUndo);
     },
-    [showToast]
+    [applyPageStrokes, getStrokesForPage, redrawPage, showToast]
   );
 
   const handleRedo = useCallback(
     (fromGesture = false) => {
       const s = getStrings();
       const stack = redoStackRef.current;
-      if (stack.length === 0) {
+      let idx = stack.length - 1;
+      while (idx >= 0 && !pagesMapRef.current.has(stack[idx].pageId)) {
+        idx -= 1;
+      }
+      if (idx < 0) {
         if (fromGesture) showToast(s.toastNoRedo);
         return;
       }
-      const next = stack[stack.length - 1];
-      setRedoStack((prev) => prev.slice(0, -1));
-      setUndoStack((prev) => [...prev, workingStrokesRef.current]);
-      workingStrokesRef.current = next;
+      const entry = stack[idx];
+      const currentForPage = getStrokesForPage(entry.pageId);
+      setRedoStack((prev) => prev.slice(0, idx));
+      setUndoStack((prev) => [...prev, { pageId: entry.pageId, strokes: currentForPage }]);
       setSelectedIds(new Set());
-      onChangeStrokesRef.current(next);
+      setSelectedPageId(null);
+      applyPageStrokes(entry.pageId, entry.strokes);
+      redrawPage(entry.pageId, entry.strokes, null);
       if (fromGesture) showToast(s.toastGestureRedo);
     },
-    [showToast]
+    [applyPageStrokes, getStrokesForPage, redrawPage, showToast]
   );
 
   const commitStrokes = useCallback(
-    (next: DrawingStroke[], saveUndo = true) => {
+    (targetPageId: string, next: DrawingStroke[], saveUndo = true) => {
       if (saveUndo) {
-        setUndoStack((prev) => [...prev.slice(-29), workingStrokesRef.current]);
+        const snapshot = getStrokesForPage(targetPageId);
+        setUndoStack((prev) => [...prev.slice(-29), { pageId: targetPageId, strokes: snapshot }]);
         setRedoStack([]);
       }
-      workingStrokesRef.current = next;
-      onChangeStrokesRef.current(next);
+      applyPageStrokes(targetPageId, next);
+      redrawPage(targetPageId, next, null);
     },
-    []
+    [applyPageStrokes, getStrokesForPage, redrawPage]
   );
 
   // Keyboard shortcuts (Undo / Redo / Delete selection / Escape)
@@ -564,21 +1019,24 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
         else handleUndo(false);
       } else if (e.key === 'Escape' && selectedIdsRef.current.size > 0) {
         setSelectedIds(new Set());
+        setSelectedPageId(null);
       } else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedIdsRef.current.size > 0) {
         e.preventDefault();
+        const pid = selectedPageIdRef.current || activePageIdRef.current;
         const ids = selectedIdsRef.current;
-        const remaining = workingStrokesRef.current.filter((s) => !ids.has(s.id));
+        const remaining = getStrokesForPage(pid).filter((s) => !ids.has(s.id));
         setSelectedIds(new Set());
-        commitStrokes(remaining, true);
+        setSelectedPageId(null);
+        commitStrokes(pid, remaining, true);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [commitStrokes, handleRedo, handleUndo]);
+  }, [commitStrokes, getStrokesForPage, handleRedo, handleUndo]);
 
   // Desktop mouse wheel zoom on infinite whiteboard
   useEffect(() => {
-    const canvas = canvasRef.current;
+    const canvas = infiniteCanvasRef.current;
     if (!canvas || !infinite) return;
 
     const onWheel = (e: WheelEvent) => {
@@ -611,14 +1069,16 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
     return () => canvas.removeEventListener('wheel', onWheel);
   }, [infinite]);
 
-  // Native iPadOS touch gestures:
-  // - Stylus prevents scroll immediately so Apple Pencil writes cleanly
-  // - Page mode: 1-finger scrolls vertically, swipes horizontally to flip/add page when handDragPenWrite ON and zoom <= 1.05; 2-finger pinch zooms
-  // - Infinite whiteboard mode: 1-finger free-pans 360° when handDragPenWrite ON, 2-finger pinch zooms & pans around midpoint
-  // - Both modes: 2-finger quick tap = Undo, 3-finger quick tap = Redo
+  // Native iPadOS touch gestures attached to .canvas-viewport-wrap so they work seamlessly across
+  // vertical multi-page stack, horizontal single-page, and infinite whiteboard:
+  // - Stylus on canvas prevents scroll immediately so Apple Pencil writes cleanly on ANY page
+  // - Vertical page mode: 1-finger natively glides up/down through all pages
+  // - Horizontal page mode: 1-finger swipes left/right to flip pages or add page on last page
+  // - Infinite whiteboard mode: 1-finger free-pans 360° when handDragPenWrite ON
+  // - All modes: 2-finger pinch zooms, 2-finger quick tap = Undo, 3-finger quick tap = Redo
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
+    const wrap = viewportWrapRef.current;
+    if (!wrap) return;
 
     let gestureStartTime = 0;
     let maxTouchCount = 0;
@@ -634,7 +1094,7 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
     let camStartPanY = 0;
     let camStartScale = 1;
 
-    // Single-finger horizontal page-flip & last-page swipe-add tracking
+    // Single-finger horizontal page-flip & last-page swipe-add tracking (horizontal mode only)
     let swipeStartX = 0;
     let swipeStartY = 0;
     let swipeAxis: 'undecided' | 'horizontal' | 'vertical' = 'undecided';
@@ -661,13 +1121,18 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
 
     const hasStylusTouch = (touches: TouchList): boolean => {
       for (let i = 0; i < touches.length; i += 1) {
-        const t = touches[i] as Touch & { touchType?: string };
-        if (t.touchType === 'stylus') return true;
+        const touch = touches[i] as Touch & { touchType?: string };
+        if (touch.touchType === 'stylus') return true;
       }
       return false;
     };
 
+    const isCanvasTarget = (target: EventTarget | null): boolean =>
+      Boolean((target as HTMLElement | null)?.closest('canvas.handwriting-canvas'));
+
     const onTouchStart = (e: TouchEvent) => {
+      if (!isCanvasTarget(e.target)) return;
+
       if (hasStylusTouch(e.touches)) {
         e.preventDefault();
         resetSwipe();
@@ -683,7 +1148,12 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
         gestureMoved = false;
         gesturePinched = false;
         startCoords.clear();
-        if (!infiniteRef.current && handDragRef.current && zoomRef.current <= 1.05) {
+        if (
+          !infiniteRef.current &&
+          scrollDirectionRef.current === 'horizontal' &&
+          handDragRef.current &&
+          zoomRef.current <= 1.05
+        ) {
           swipeStartX = e.touches[0].clientX;
           swipeStartY = e.touches[0].clientY;
           swipeAxis = 'undecided';
@@ -700,9 +1170,9 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
 
       maxTouchCount = Math.max(maxTouchCount, e.touches.length);
       for (let i = 0; i < e.touches.length; i += 1) {
-        const t = e.touches[i];
-        if (!startCoords.has(t.identifier)) {
-          startCoords.set(t.identifier, { x: t.clientX, y: t.clientY });
+        const touch = e.touches[i];
+        if (!startCoords.has(touch.identifier)) {
+          startCoords.set(touch.identifier, { x: touch.clientX, y: touch.clientY });
         }
       }
 
@@ -718,7 +1188,7 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
         startPinchDist = Math.hypot(b.clientX - a.clientX, b.clientY - a.clientY);
         startZoom = zoomRef.current;
 
-        const rect = canvas.getBoundingClientRect();
+        const rect = (infiniteCanvasRef.current || wrap).getBoundingClientRect();
         pinchMidStartX = (a.clientX + b.clientX) / 2 - rect.left;
         pinchMidStartY = (a.clientY + b.clientY) / 2 - rect.top;
         camStartPanX = cameraRef.current.panX;
@@ -726,9 +1196,10 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
         camStartScale = cameraRef.current.scale;
 
         if (isPointerDownRef.current && activeStrokeRef.current) {
+          const drawingId = activeDrawingPageIdRef.current;
           isPointerDownRef.current = false;
           activeStrokeRef.current = null;
-          redraw(workingStrokesRef.current, null);
+          redrawPage(drawingId, undefined, null);
         }
       }
 
@@ -738,6 +1209,8 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
     };
 
     const onTouchMove = (e: TouchEvent) => {
+      if (maxTouchCount === 0 && !isCanvasTarget(e.target)) return;
+
       if (hasStylusTouch(e.touches)) {
         e.preventDefault();
         resetSwipe();
@@ -749,9 +1222,9 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
       }
 
       for (let i = 0; i < e.touches.length; i += 1) {
-        const t = e.touches[i];
-        const start = startCoords.get(t.identifier);
-        if (start && Math.hypot(t.clientX - start.x, t.clientY - start.y) > 14) {
+        const touch = e.touches[i];
+        const start = startCoords.get(touch.identifier);
+        if (start && Math.hypot(touch.clientX - start.x, touch.clientY - start.y) > 14) {
           gestureMoved = true;
         }
       }
@@ -766,11 +1239,12 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
         return;
       }
 
-      // Single-finger horizontal page swipe (flip prev/next or add new page on last page)
+      // Single-finger horizontal page swipe (only in horizontal single-page mode)
       if (
         e.touches.length === 1 &&
         maxTouchCount === 1 &&
         !infiniteRef.current &&
+        scrollDirectionRef.current === 'horizontal' &&
         handDragRef.current &&
         zoomRef.current <= 1.05 &&
         swipeAxis !== 'vertical'
@@ -823,10 +1297,13 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
         const ratio = curDist / startPinchDist;
 
         if (infiniteRef.current) {
-          const rect = canvas.getBoundingClientRect();
+          const rect = (infiniteCanvasRef.current || wrap).getBoundingClientRect();
           const curMidX = (a.clientX + b.clientX) / 2 - rect.left;
           const curMidY = (a.clientY + b.clientY) / 2 - rect.top;
-          if (Math.abs(ratio - 1) > 0.04 || Math.hypot(curMidX - pinchMidStartX, curMidY - pinchMidStartY) > 10) {
+          if (
+            Math.abs(ratio - 1) > 0.04 ||
+            Math.hypot(curMidX - pinchMidStartX, curMidY - pinchMidStartY) > 10
+          ) {
             gesturePinched = true;
             const nextScale = Math.min(3, Math.max(0.3, camStartScale * ratio));
             const scaleRatio = nextScale / camStartScale;
@@ -850,7 +1327,7 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
     const finishTouchGesture = (e: TouchEvent, cancelled: boolean) => {
       if (e.touches.length > 0) return;
 
-      if (!cancelled) {
+      if (!cancelled && maxTouchCount > 0) {
         if (activeSwipeDir && activeSwipeReady && maxTouchCount === 1 && !gesturePinched) {
           const sp = swipePropsRef.current;
           if (activeSwipeDir === 'prev') {
@@ -884,17 +1361,17 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
     const onTouchEnd = (e: TouchEvent) => finishTouchGesture(e, false);
     const onTouchCancel = (e: TouchEvent) => finishTouchGesture(e, true);
 
-    canvas.addEventListener('touchstart', onTouchStart, { passive: false });
-    canvas.addEventListener('touchmove', onTouchMove, { passive: false });
-    canvas.addEventListener('touchend', onTouchEnd, { passive: true });
-    canvas.addEventListener('touchcancel', onTouchCancel, { passive: true });
+    wrap.addEventListener('touchstart', onTouchStart, { passive: false });
+    wrap.addEventListener('touchmove', onTouchMove, { passive: false });
+    wrap.addEventListener('touchend', onTouchEnd, { passive: true });
+    wrap.addEventListener('touchcancel', onTouchCancel, { passive: true });
     return () => {
-      canvas.removeEventListener('touchstart', onTouchStart);
-      canvas.removeEventListener('touchmove', onTouchMove);
-      canvas.removeEventListener('touchend', onTouchEnd);
-      canvas.removeEventListener('touchcancel', onTouchCancel);
+      wrap.removeEventListener('touchstart', onTouchStart);
+      wrap.removeEventListener('touchmove', onTouchMove);
+      wrap.removeEventListener('touchend', onTouchEnd);
+      wrap.removeEventListener('touchcancel', onTouchCancel);
     };
-  }, [handleRedo, handleUndo, redraw]);
+  }, [handleRedo, handleUndo, redrawPage]);
 
   const selectTool = (next: ActiveTool) => {
     if (
@@ -907,7 +1384,9 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
     }
     if (next !== 'lasso') {
       setSelectedIds(new Set());
+      setSelectedPageId(null);
       lassoPolygonRef.current = null;
+      lassoPageIdRef.current = null;
     }
     setTool(next);
   };
@@ -919,7 +1398,7 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
     }
   };
 
-  const scheduleShapeHoldCheck = () => {
+  const scheduleShapeHoldCheck = (targetPageId: string) => {
     clearHoldTimer();
     if (!autoShape) return;
     shapeHoldTimerRef.current = window.setTimeout(() => {
@@ -929,15 +1408,17 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
       const recognized = recognizeHeldShape(current.points);
       if (recognized) {
         current.shape = recognized;
-        redraw(workingStrokesRef.current, current);
+        redrawPage(targetPageId, undefined, current);
         showToast(t.toastShapeSnapped(getShapeName(recognized.kind, locale)));
       }
     }, 460);
   };
 
-  const getWorldPoint = (e: React.PointerEvent<HTMLCanvasElement>): StrokePoint => {
-    const canvas = canvasRef.current!;
-    const rect = canvas.getBoundingClientRect();
+  const getWorldPoint = (
+    targetPage: NotebookPage,
+    e: React.PointerEvent<HTMLCanvasElement>
+  ): StrokePoint => {
+    const rect = e.currentTarget.getBoundingClientRect();
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
     const pressure = e.pointerType === 'pen' && e.pressure > 0 ? e.pressure : 0.55;
@@ -953,8 +1434,10 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
       ];
     }
 
-    const x = (sx / rect.width) * logicalWidth;
-    const y = (sy / rect.height) * logicalHeight;
+    const logicalW = targetPage.width || 1000;
+    const logicalH = targetPage.height || 1280;
+    const x = (sx / rect.width) * logicalW;
+    const y = (sy / rect.height) * logicalH;
     return [
       Math.round(x * 10) / 10,
       Math.round(y * 10) / 10,
@@ -968,10 +1451,13 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
     return strokeHitTest(s, x, y, radius);
   };
 
-  const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+  const handlePointerDown = (
+    targetPage: NotebookPage,
+    targetIndex: number,
+    e: React.PointerEvent<HTMLCanvasElement>
+  ) => {
     if (handDragPenWrite && e.pointerType === 'touch') return;
     if (e.button === 1 && infinite) {
-      // Middle-mouse drag pans whiteboard
       e.preventDefault();
       e.currentTarget.setPointerCapture(e.pointerId);
       panPointerRef.current = {
@@ -987,7 +1473,11 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
     e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
 
-    // Explicit desktop pan hand tool on infinite whiteboard
+    // Sync active page indicator silently when user starts writing on a visible page in vertical mode
+    if (isVerticalMultiRef.current && targetIndex !== activePageIndexRef.current) {
+      onActivePageChangeRef.current?.(targetIndex);
+    }
+
     if (tool === 'pan' && infinite) {
       panPointerRef.current = {
         startClientX: e.clientX,
@@ -998,13 +1488,19 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
       return;
     }
 
+    const pid = targetPage.id;
+    activeDrawingPageIdRef.current = pid;
     isPointerDownRef.current = true;
     clearHoldTimer();
-    const pt = getWorldPoint(e);
+    const pt = getWorldPoint(targetPage, e);
+    const currentStrokes = getStrokesForPage(pid);
 
     // LASSO TOOL: move selection, scale via corner handle, or draw new lasso polygon
     if (tool === 'lasso') {
-      const selBounds = computeSelectionBounds(workingStrokesRef.current, selectedIdsRef.current);
+      const sameSelectedPage = selectedPageIdRef.current === pid;
+      const selBounds = sameSelectedPage
+        ? computeSelectionBounds(currentStrokes, selectedIdsRef.current)
+        : null;
       const unitScale = infinite ? cameraRef.current.scale : 1;
       const pad = 10 / Math.max(unitScale, 0.25);
 
@@ -1019,10 +1515,11 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
           const startDiag = Math.max(20, Math.hypot(pt[0] - originX, pt[1] - originY));
           lassoActionRef.current = {
             mode: 'scale',
+            pageId: pid,
             originX,
             originY,
             startDiag,
-            snapshot: workingStrokesRef.current,
+            snapshot: currentStrokes,
           };
           return;
         }
@@ -1035,34 +1532,40 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
         ) {
           lassoActionRef.current = {
             mode: 'move',
+            pageId: pid,
             startX: pt[0],
             startY: pt[1],
-            snapshot: workingStrokesRef.current,
+            snapshot: currentStrokes,
           };
           return;
         }
       }
 
-      // Start drawing a brand-new lasso loop
+      const prevSelectedPage = selectedPageIdRef.current;
       setSelectedIds(new Set());
       selectedIdsRef.current = new Set();
+      setSelectedPageId(null);
+      selectedPageIdRef.current = null;
+      if (prevSelectedPage && prevSelectedPage !== pid) {
+        redrawPage(prevSelectedPage);
+      }
+
       lassoPolygonRef.current = [[pt[0], pt[1]]];
-      lassoActionRef.current = { mode: 'draw-lasso' };
-      redraw(workingStrokesRef.current, null);
+      lassoPageIdRef.current = pid;
+      lassoActionRef.current = { mode: 'draw-lasso', pageId: pid };
+      redrawPage(pid, currentStrokes, null);
       return;
     }
 
     if (tool === 'eraser') {
       erasedDuringDragRef.current = false;
-      const remaining = workingStrokesRef.current.filter(
-        (s) => !shouldEraseStroke(s, pt[0], pt[1])
-      );
-      if (remaining.length !== workingStrokesRef.current.length) {
+      const remaining = currentStrokes.filter((s) => !shouldEraseStroke(s, pt[0], pt[1]));
+      if (remaining.length !== currentStrokes.length) {
         erasedDuringDragRef.current = true;
-        setUndoStack((prev) => [...prev.slice(-29), workingStrokesRef.current]);
+        setUndoStack((prev) => [...prev.slice(-29), { pageId: pid, strokes: currentStrokes }]);
         setRedoStack([]);
-        workingStrokesRef.current = remaining;
-        redraw(remaining, null);
+        workingStrokesMapRef.current.set(pid, remaining);
+        redrawPage(pid, remaining, null);
       }
       return;
     }
@@ -1078,10 +1581,13 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
     };
     activeStrokeRef.current = newStroke;
     holdAnchorRef.current = [pt[0], pt[1]];
-    redraw(workingStrokesRef.current, newStroke);
+    redrawPage(pid, currentStrokes, newStroke);
   };
 
-  const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+  const handlePointerMove = (
+    targetPage: NotebookPage,
+    e: React.PointerEvent<HTMLCanvasElement>
+  ) => {
     if (panPointerRef.current) {
       e.preventDefault();
       const dx = e.clientX - panPointerRef.current.startClientX;
@@ -1096,11 +1602,13 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
 
     if (!isPointerDownRef.current) return;
     if (handDragPenWrite && e.pointerType === 'touch') return;
+    const pid = targetPage.id;
+    if (activeDrawingPageIdRef.current !== pid) return;
     e.preventDefault();
 
-    const pt = getWorldPoint(e);
+    const pt = getWorldPoint(targetPage, e);
 
-    if (tool === 'lasso' && lassoActionRef.current) {
+    if (tool === 'lasso' && lassoActionRef.current && lassoActionRef.current.pageId === pid) {
       const action = lassoActionRef.current;
       if (action.mode === 'draw-lasso') {
         const poly = lassoPolygonRef.current || [];
@@ -1108,15 +1616,15 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
         if (!prev || Math.hypot(pt[0] - prev[0], pt[1] - prev[1]) >= 4) {
           poly.push([pt[0], pt[1]]);
           lassoPolygonRef.current = poly;
-          redraw(workingStrokesRef.current, null);
+          redrawPage(pid, getStrokesForPage(pid), null);
         }
       } else if (action.mode === 'move') {
         const dx = pt[0] - action.startX;
         const dy = pt[1] - action.startY;
         const ids = selectedIdsRef.current;
         const moved = action.snapshot.map((s) => (ids.has(s.id) ? translateStroke(s, dx, dy) : s));
-        workingStrokesRef.current = moved;
-        redraw(moved, null);
+        workingStrokesMapRef.current.set(pid, moved);
+        redrawPage(pid, moved, null);
       } else if (action.mode === 'scale') {
         const curDiag = Math.max(12, Math.hypot(pt[0] - action.originX, pt[1] - action.originY));
         const factor = curDiag / action.startDiag;
@@ -1124,24 +1632,23 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
         const scaled = action.snapshot.map((s) =>
           ids.has(s.id) ? scaleStrokeFromOrigin(s, action.originX, action.originY, factor) : s
         );
-        workingStrokesRef.current = scaled;
-        redraw(scaled, null);
+        workingStrokesMapRef.current.set(pid, scaled);
+        redrawPage(pid, scaled, null);
       }
       return;
     }
 
     if (tool === 'eraser') {
-      const remaining = workingStrokesRef.current.filter(
-        (s) => !shouldEraseStroke(s, pt[0], pt[1])
-      );
-      if (remaining.length !== workingStrokesRef.current.length) {
+      const currentStrokes = getStrokesForPage(pid);
+      const remaining = currentStrokes.filter((s) => !shouldEraseStroke(s, pt[0], pt[1]));
+      if (remaining.length !== currentStrokes.length) {
         if (!erasedDuringDragRef.current) {
-          setUndoStack((prev) => [...prev.slice(-29), workingStrokesRef.current]);
+          setUndoStack((prev) => [...prev.slice(-29), { pageId: pid, strokes: currentStrokes }]);
           setRedoStack([]);
           erasedDuringDragRef.current = true;
         }
-        workingStrokesRef.current = remaining;
-        redraw(remaining, null);
+        workingStrokesMapRef.current.set(pid, remaining);
+        redrawPage(pid, remaining, null);
       }
       return;
     }
@@ -1160,7 +1667,7 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
       } else {
         current.shape = { ...current.shape, x2: pt[0], y2: pt[1] };
       }
-      redraw(workingStrokesRef.current, current);
+      redrawPage(pid, getStrokesForPage(pid), current);
       return;
     }
 
@@ -1169,18 +1676,21 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
     if (distSq < 4.5) return;
 
     current.points.push(pt);
-    redraw(workingStrokesRef.current, current);
+    redrawPage(pid, getStrokesForPage(pid), current);
 
     const anchor = holdAnchorRef.current;
     if (!anchor || Math.hypot(pt[0] - anchor[0], pt[1] - anchor[1]) > 7) {
       holdAnchorRef.current = [pt[0], pt[1]];
       if (current.points.length >= 4) {
-        scheduleShapeHoldCheck();
+        scheduleShapeHoldCheck(pid);
       }
     }
   };
 
-  const finishPointer = (e: React.PointerEvent<HTMLCanvasElement>) => {
+  const finishPointer = (
+    targetPage: NotebookPage,
+    e: React.PointerEvent<HTMLCanvasElement>
+  ) => {
     clearHoldTimer();
     holdAnchorRef.current = null;
 
@@ -1195,6 +1705,8 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
     }
 
     if (!isPointerDownRef.current) return;
+    const pid = targetPage.id;
+    if (activeDrawingPageIdRef.current !== pid) return;
     isPointerDownRef.current = false;
     try {
       e.currentTarget.releasePointerCapture(e.pointerId);
@@ -1209,9 +1721,11 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
       if (action.mode === 'draw-lasso') {
         const poly = lassoPolygonRef.current || [];
         lassoPolygonRef.current = null;
+        lassoPageIdRef.current = null;
         const captured = new Set<string>();
+        const pageStrokes = getStrokesForPage(pid);
         if (poly.length >= 3) {
-          for (const s of workingStrokesRef.current) {
+          for (const s of pageStrokes) {
             if (isStrokeCapturedByLasso(s, poly)) {
               captured.add(s.id);
             }
@@ -1219,14 +1733,17 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
         }
         setSelectedIds(captured);
         selectedIdsRef.current = captured;
+        const nextSelPage = captured.size > 0 ? pid : null;
+        setSelectedPageId(nextSelPage);
+        selectedPageIdRef.current = nextSelPage;
         if (captured.size > 0) {
           showToast(t.toastLassoCaptured(captured.size));
         }
-        redraw(workingStrokesRef.current, null);
+        redrawPage(pid, pageStrokes, null);
       } else if (action.mode === 'move' || action.mode === 'scale') {
-        setUndoStack((prev) => [...prev.slice(-29), action.snapshot]);
+        setUndoStack((prev) => [...prev.slice(-29), { pageId: pid, strokes: action.snapshot }]);
         setRedoStack([]);
-        onChangeStrokes(workingStrokesRef.current);
+        applyPageStrokes(pid, getStrokesForPage(pid));
       }
       return;
     }
@@ -1235,7 +1752,7 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
       const didErase = erasedDuringDragRef.current;
       erasedDuringDragRef.current = false;
       if (didErase) {
-        onChangeStrokes(workingStrokesRef.current);
+        applyPageStrokes(pid, getStrokesForPage(pid));
         if (eraserAutoReturn) {
           const prevBrush = lastBrushToolRef.current;
           setTool(prevBrush);
@@ -1259,27 +1776,29 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
     const addedBytes = JSON.stringify(finished).length;
     if (totalEstimatedBytes + addedBytes > MAX_DRAWING_JSON_LEN - 2500) {
       setCapacityHint(t.capacityFullWrite);
-      redraw(workingStrokesRef.current, null);
+      redrawPage(pid, getStrokesForPage(pid), null);
       return;
     }
     setCapacityHint(null);
-    commitStrokes([...workingStrokesRef.current, finished], true);
+    commitStrokes(pid, [...getStrokesForPage(pid), finished], true);
   };
 
   // Lasso selection quick actions
   const handleRecolorSelected = (newColor: string) => {
+    const pid = selectedPageIdRef.current || page.id;
     if (selectedIds.size === 0) return;
-    const next = workingStrokesRef.current.map((s) =>
+    const next = getStrokesForPage(pid).map((s) =>
       selectedIds.has(s.id) ? { ...s, color: newColor } : s
     );
-    commitStrokes(next, true);
+    commitStrokes(pid, next, true);
     showToast(t.toastRecolored);
   };
 
   const handleDuplicateSelected = () => {
+    const pid = selectedPageIdRef.current || page.id;
     if (selectedIds.size === 0) return;
     const { nextStrokes, newIds } = duplicateSelectedStrokes(
-      workingStrokesRef.current,
+      getStrokesForPage(pid),
       selectedIds,
       32,
       32
@@ -1290,24 +1809,27 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
     }
     setSelectedIds(newIds);
     selectedIdsRef.current = newIds;
-    commitStrokes(nextStrokes, true);
+    commitStrokes(pid, nextStrokes, true);
     showToast(t.toastDuplicated);
   };
 
   const handleDeleteSelected = () => {
+    const pid = selectedPageIdRef.current || page.id;
     if (selectedIds.size === 0) return;
-    const remaining = workingStrokesRef.current.filter((s) => !selectedIds.has(s.id));
+    const remaining = getStrokesForPage(pid).filter((s) => !selectedIds.has(s.id));
     setSelectedIds(new Set());
     selectedIdsRef.current = new Set();
-    commitStrokes(remaining, true);
+    setSelectedPageId(null);
+    selectedPageIdRef.current = null;
+    commitStrokes(pid, remaining, true);
     showToast(t.toastDeletedSelection);
   };
 
   // Infinite Whiteboard navigation actions
   const handleFitWhiteboard = () => {
-    const canvas = canvasRef.current;
+    const canvas = infiniteCanvasRef.current;
     if (!canvas) return;
-    const bounds = getStrokesBounds(workingStrokesRef.current);
+    const bounds = getStrokesBounds(getStrokesForPage(page.id));
     if (!bounds) {
       setCamera({ panX: 0, panY: 0, scale: 1 });
       showToast(t.toastBoardCentered);
@@ -1339,7 +1861,7 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
 
   const handleAdjustZoom = (delta: number) => {
     if (infinite) {
-      const canvas = canvasRef.current;
+      const canvas = infiniteCanvasRef.current;
       const vw = canvas?.clientWidth || 900;
       const vh = canvas?.clientHeight || 620;
       setCamera((prev) => {
@@ -1357,15 +1879,19 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
   };
 
   const handleClear = () => {
-    if (workingStrokesRef.current.length === 0) return;
-    setSelectedIds(new Set());
+    const pid = page.id;
+    if (getStrokesForPage(pid).length === 0) return;
+    if (selectedPageIdRef.current === pid) {
+      setSelectedIds(new Set());
+      setSelectedPageId(null);
+    }
     setCapacityHint(null);
-    commitStrokes([], true);
+    commitStrokes(pid, [], true);
   };
 
   const handleExportImage = () => {
     if (infinite) {
-      const bounds = getStrokesBounds(workingStrokesRef.current);
+      const bounds = getStrokesBounds(getStrokesForPage(page.id));
       if (!bounds) {
         showToast(t.toastBoardEmptyExport);
         return;
@@ -1393,7 +1919,7 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
       );
       const palette = resolvePaperPalette(page.paperColor, theme);
       ctx.setTransform(1, 0, 0, 1, panX, panY);
-      renderStrokesLayered(ctx, workingStrokesRef.current, palette.isDark, null);
+      renderStrokesLayered(ctx, getStrokesForPage(page.id), palette.isDark, null);
 
       const link = document.createElement('a');
       link.download = `${t.exportBoardFilenamePrefix}-${new Date().toISOString().slice(0, 10)}.png`;
@@ -1403,7 +1929,7 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
       return;
     }
 
-    const canvas = canvasRef.current;
+    const canvas = canvasMapRef.current.get(page.id);
     if (!canvas) return;
     const link = document.createElement('a');
     link.download = `${t.exportPageFilenamePrefix}-${new Date().toISOString().slice(0, 10)}.png`;
@@ -1417,10 +1943,12 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
 
   return (
     <section
-      className={`canvas-section ${infinite ? 'is-infinite-board' : ''}`}
+      className={`canvas-section ${infinite ? 'is-infinite-board' : ''} ${
+        isVerticalMulti ? 'is-vertical-stack' : ''
+      }`}
       aria-label={infinite ? t.canvasAriaInfinite : t.canvasAriaPage}
     >
-      <div className="pen-toolbar-stack">
+      <div ref={toolbarStackRef} className="pen-toolbar-stack">
         <div className="pen-toolbar">
           <div className="pen-group" role="group" aria-label={t.brushesAria}>
             <button
@@ -1760,7 +2288,10 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
                 <button
                   type="button"
                   className="icon-tiny-btn"
-                  onClick={() => setSelectedIds(new Set())}
+                  onClick={() => {
+                    setSelectedIds(new Set());
+                    setSelectedPageId(null);
+                  }}
                   title={t.clearSelection}
                   aria-label={t.clearSelection}
                 >
@@ -1774,41 +2305,7 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
 
       {capacityHint && <div className="inline-hint">{capacityHint}</div>}
 
-      {!infinite && missingBg && (
-        <div className="relink-banner">
-          <span>
-            {t.relinkBannerMain}
-            {page.pdfDocId ? t.relinkBannerPdf : t.relinkBannerIcloud}
-          </span>
-          {page.pdfDocId && onRelinkPdf && (
-            <>
-              <input
-                ref={relinkInputRef}
-                type="file"
-                accept="application/pdf,.pdf"
-                className="hidden-file-input"
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  e.target.value = '';
-                  if (file && page.pdfDocId) {
-                    void onRelinkPdf(file, page.pdfDocId);
-                  }
-                }}
-              />
-              <button
-                type="button"
-                className="solid-small-btn"
-                onClick={() => relinkInputRef.current?.click()}
-              >
-                <FileUp size={14} />
-                <span>{t.relinkPdfBtn}</span>
-              </button>
-            </>
-          )}
-        </div>
-      )}
-
-      <div className="canvas-viewport-wrap">
+      <div ref={viewportWrapRef} className="canvas-viewport-wrap">
         {floatingToast && (
           <div className="canvas-floating-toast" role="status">
             {floatingToast}
@@ -1843,15 +2340,15 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
         )}
 
         {infinite ? (
-          <div ref={frameRef} className="infinite-board-frame">
+          <div ref={infiniteFrameRef} className="infinite-board-frame">
             <canvas
-              ref={canvasRef}
+              ref={infiniteCanvasRef}
               className={`handwriting-canvas ${tool === 'pan' ? 'cursor-grab' : ''}`}
               style={{ touchAction: 'none' }}
-              onPointerDown={handlePointerDown}
-              onPointerMove={handlePointerMove}
-              onPointerUp={finishPointer}
-              onPointerCancel={finishPointer}
+              onPointerDown={(e) => handlePointerDown(page, activePageIndex, e)}
+              onPointerMove={(e) => handlePointerMove(page, e)}
+              onPointerUp={(e) => finishPointer(page, e)}
+              onPointerCancel={(e) => finishPointer(page, e)}
             />
             {page.strokes.length === 0 && (
               <div className="canvas-placeholder" aria-hidden="true">
@@ -1861,30 +2358,37 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
           </div>
         ) : (
           <div className="canvas-zoom-viewport">
-            <div
-              ref={frameRef}
-              className="canvas-frame"
-              style={{
-                width: `${Math.round(zoom * 100)}%`,
-                aspectRatio: `${logicalWidth} / ${logicalHeight}`,
-              }}
-            >
-              <canvas
-                ref={canvasRef}
-                className="handwriting-canvas"
-                data-finger-draw={!handDragPenWrite ? 'true' : undefined}
-                data-canvas-zoomed={zoom > 1.05 ? 'true' : undefined}
-                style={{ touchAction: handDragPenWrite ? 'pan-x pan-y' : 'none' }}
-                onPointerDown={handlePointerDown}
-                onPointerMove={handlePointerMove}
-                onPointerUp={finishPointer}
-                onPointerCancel={finishPointer}
-              />
-              {page.strokes.length === 0 && !bgImage && (
-                <div className="canvas-placeholder" aria-hidden="true">
-                  {handDragPenWrite ? t.placeholderPageHandDrag : t.placeholderPageFinger}
-                </div>
-              )}
+            <div className={isVerticalMulti ? 'vertical-pages-stack' : 'single-page-stack'}>
+              {renderedPages.map((p, idx) => {
+                const actualIndex = isVerticalMulti ? idx : activePageIndex;
+                const shouldMount =
+                  !isVerticalMulti ||
+                  renderedPages.length <= 8 ||
+                  Math.abs(actualIndex - activePageIndex) <= 2 ||
+                  observedPageIds.has(p.id);
+                return (
+                  <PagedCanvasTile
+                    key={p.id}
+                    page={p}
+                    pageIndex={actualIndex}
+                    totalPages={isVerticalMulti ? renderedPages.length : (pages?.length || 1)}
+                    isActive={actualIndex === activePageIndex}
+                    showPageHeader={isVerticalMulti && (renderedPages.length > 1 || Boolean(p.label))}
+                    shouldMountCanvas={shouldMount}
+                    zoom={zoom}
+                    theme={theme}
+                    handDragPenWrite={handDragPenWrite}
+                    registerSlot={registerSlot}
+                    registerCanvas={registerCanvas}
+                    onBgImageReady={handleBgImageReady}
+                    onRequestRedraw={handleTileRequestRedraw}
+                    onPointerDown={handlePointerDown}
+                    onPointerMove={handlePointerMove}
+                    onPointerUp={finishPointer}
+                    onRelinkPdf={onRelinkPdf}
+                  />
+                );
+              })}
             </div>
           </div>
         )}

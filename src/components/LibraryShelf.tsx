@@ -41,6 +41,7 @@ import {
   hasPdfOrMediaPages,
   MAX_FOLDER_NAME_LEN,
   MAX_NOTEBOOK_NAME_LEN,
+  MAX_NOTE_TITLE_LEN,
   NOTEBOOK_COLORS,
   NOTEBOOK_ICONS,
   parseChecklist,
@@ -94,6 +95,7 @@ interface LibraryShelfProps {
   onMoveNotebook: (id: string, folderId: string) => Promise<void>;
   onDeleteNotebook: (id: string) => Promise<void>;
   onMoveNote: (noteId: string, notebookId: string) => Promise<void>;
+  onRenameNote: (noteId: string, title: string) => Promise<void>;
   onTogglePinNote: (noteId: string, pinned: boolean) => Promise<void>;
   onDeleteNoteById: (noteId: string) => Promise<void>;
   onChangeTheme: (theme: ThemeMode) => void;
@@ -284,6 +286,7 @@ interface NoteCoverCardProps {
   confirmDelete: boolean;
   onOpen: () => void;
   onToggleMenu: () => void;
+  onOpenRenameModal: () => void;
   onTogglePin: () => void;
   onOpenMoveModal: () => void;
   onRequestDelete: () => void;
@@ -299,6 +302,7 @@ const NoteCoverCard: React.FC<NoteCoverCardProps> = ({
   confirmDelete,
   onOpen,
   onToggleMenu,
+  onOpenRenameModal,
   onTogglePin,
   onOpenMoveModal,
   onRequestDelete,
@@ -357,6 +361,10 @@ const NoteCoverCard: React.FC<NoteCoverCardProps> = ({
           <button type="button" className="more-menu-item" onClick={onOpen}>
             <BookOpen size={15} />
             <span>{t.shelfOpen}</span>
+          </button>
+          <button type="button" className="more-menu-item" onClick={onOpenRenameModal}>
+            <Pencil size={15} />
+            <span>{t.rename}</span>
           </button>
           <button type="button" className="more-menu-item" onClick={onTogglePin}>
             <Star size={15} fill={note.pinned ? 'currentColor' : 'none'} />
@@ -584,6 +592,7 @@ export const LibraryShelf: React.FC<LibraryShelfProps> = ({
   onMoveNotebook,
   onDeleteNotebook,
   onMoveNote,
+  onRenameNote,
   onTogglePinNote,
   onDeleteNoteById,
   onChangeTheme,
@@ -634,7 +643,7 @@ export const LibraryShelf: React.FC<LibraryShelfProps> = ({
   const [newNbIcon, setNewNbIcon] = useState<NotebookIcon>('book');
 
   const [renameModal, setRenameModal] = useState<{
-    kind: 'folder' | 'notebook';
+    kind: 'folder' | 'notebook' | 'note';
     id: string;
     name: string;
   } | null>(null);
@@ -921,8 +930,10 @@ export const LibraryShelf: React.FC<LibraryShelfProps> = ({
     try {
       if (renameModal.kind === 'folder') {
         await onRenameFolder(renameModal.id, trimmed.slice(0, MAX_FOLDER_NAME_LEN));
-      } else {
+      } else if (renameModal.kind === 'notebook') {
         await onRenameNotebook(renameModal.id, trimmed.slice(0, MAX_NOTEBOOK_NAME_LEN));
+      } else {
+        await onRenameNote(renameModal.id, trimmed.slice(0, MAX_NOTE_TITLE_LEN));
       }
       setRenameModal(null);
     } finally {
@@ -1905,6 +1916,10 @@ export const LibraryShelf: React.FC<LibraryShelfProps> = ({
                             setOpenMenuKey(openMenuKey === key ? null : key);
                             setConfirmDeleteKey(null);
                           }}
+                          onOpenRenameModal={() => {
+                            setOpenMenuKey(null);
+                            setRenameModal({ kind: 'note', id: note.id, name: note.title || '' });
+                          }}
                           onTogglePin={async () => {
                             setOpenMenuKey(null);
                             await onTogglePinNote(note.id, !note.pinned);
@@ -2171,8 +2186,13 @@ export const LibraryShelf: React.FC<LibraryShelfProps> = ({
               <input
                 type="text"
                 className="mini-input lg-input"
+                placeholder={t.renameNotePlaceholder}
                 maxLength={
-                  renameModal.kind === 'folder' ? MAX_FOLDER_NAME_LEN : MAX_NOTEBOOK_NAME_LEN
+                  renameModal.kind === 'folder'
+                    ? MAX_FOLDER_NAME_LEN
+                    : renameModal.kind === 'notebook'
+                      ? MAX_NOTEBOOK_NAME_LEN
+                      : MAX_NOTE_TITLE_LEN
                 }
                 value={renameModal.name}
                 onChange={(e) => setRenameModal({ ...renameModal, name: e.target.value })}

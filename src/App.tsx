@@ -378,6 +378,10 @@ export const App: React.FC = () => {
         draftRef.current = next;
         return next;
       });
+      const patchKeys = Object.keys(patch);
+      if (patchKeys.length === 1 && patchKeys[0] === 'activePageIndex') {
+        return;
+      }
       setSaveStatus('dirty');
       scheduleAutoSave();
     },
@@ -588,6 +592,33 @@ export const App: React.FC = () => {
       await writePromise;
     } catch (err) {
       setBanner({ message: getStrings().errTogglePin });
+      handleFirestoreError(err, OperationType.UPDATE, `notes/${noteId}`);
+    }
+  }, []);
+
+  const handleRenameNote = useCallback(async (noteId: string, title: string) => {
+    if (!auth.currentUser) return;
+    const safeTitle = title.slice(0, MAX_NOTE_TITLE_LEN);
+    if (selectedNoteIdRef.current === noteId) {
+      const updated = { ...draftRef.current, title: safeTitle };
+      draftRef.current = updated;
+      setDraft(updated);
+    }
+    const writePromise = updateDoc(doc(db, 'notes', noteId), {
+      title: safeTitle,
+      updatedAt: serverTimestamp(),
+    });
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      writePromise.catch((err) => {
+        setBanner({ message: getStrings().errSyncRenameNote });
+        handleFirestoreError(err, OperationType.UPDATE, `notes/${noteId}`);
+      });
+      return;
+    }
+    try {
+      await writePromise;
+    } catch (err) {
+      setBanner({ message: getStrings().errRenameNote });
       handleFirestoreError(err, OperationType.UPDATE, `notes/${noteId}`);
     }
   }, []);
@@ -1162,6 +1193,7 @@ export const App: React.FC = () => {
             onMoveNotebook={handleMoveNotebook}
             onDeleteNotebook={handleDeleteNotebook}
             onMoveNote={handleMoveNote}
+            onRenameNote={handleRenameNote}
             onTogglePinNote={handleTogglePinNote}
             onDeleteNoteById={handleDeleteNoteById}
             onChangeTheme={setTheme}
@@ -1172,6 +1204,7 @@ export const App: React.FC = () => {
           />
         ) : (
           <NoteEditor
+            noteSessionKey={selectedNoteId || 'new'}
             draft={draft}
             isExistingNote={Boolean(selectedNoteId)}
             isSignedIn={Boolean(user)}

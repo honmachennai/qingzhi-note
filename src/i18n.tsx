@@ -559,6 +559,18 @@ export const STRINGS = {
     swipePullUpHint: '继续上拉加新页',
     swipeAddedPageToast: (n: number) => `已自动加出第 ${n} 页`,
     swipeBottomAddHint: '最后一页 · 左滑或上拉自动加新页（也可轻点这里加一页）',
+    swipeBottomAddHintVertical: '最后一页 · 底部继续上拉自动加新页（也可轻点这里加一页）',
+    scrollDirAria: '翻页方向',
+    scrollVertical: '竖滑翻页',
+    scrollHorizontal: '横滑翻页',
+    scrollVerticalTitle: '上下连续滑动翻页（推荐）',
+    scrollHorizontalTitle: '左右滑动单页翻页',
+    renameNoteMenu: '修改名称',
+    renameNotePlaceholder: '输入新的名称…',
+    errRenameNote: '修改名称没有成功，请再试一次。',
+    errSyncRenameNote: '联网同步修改名称时遇到问题，请刷新重试。',
+    verticalPageBadge: (cur: number, total: number, label?: string) =>
+      label ? `第 ${cur} / ${total} 页 · ${label}` : `第 ${cur} / ${total} 页`,
   },
 
   en: {
@@ -1095,6 +1107,18 @@ export const STRINGS = {
     swipePullUpHint: 'Keep pulling up to add page',
     swipeAddedPageToast: (n: number) => `Added Page ${n}`,
     swipeBottomAddHint: 'Last page · Swipe left or pull up to add a new page (or tap here)',
+    swipeBottomAddHintVertical: 'Last page · Pull up at the bottom to add a new page (or tap here)',
+    scrollDirAria: 'Scroll direction',
+    scrollVertical: 'Vertical',
+    scrollHorizontal: 'Horizontal',
+    scrollVerticalTitle: 'Scroll vertically through all pages (Recommended)',
+    scrollHorizontalTitle: 'Swipe horizontally page by page',
+    renameNoteMenu: 'Rename',
+    renameNotePlaceholder: 'Enter a new name…',
+    errRenameNote: 'Could not rename note. Please try again.',
+    errSyncRenameNote: 'Could not sync note rename. Please refresh and try again.',
+    verticalPageBadge: (cur: number, total: number, label?: string) =>
+      label ? `Page ${cur} / ${total} · ${label}` : `Page ${cur} / ${total}`,
   },
 } as const;
 

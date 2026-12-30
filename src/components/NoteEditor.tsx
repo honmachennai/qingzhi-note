@@ -21,6 +21,10 @@ import {
   WifiOff,
   MoreHorizontal,
   Globe,
+  Pencil,
+  X,
+  MoveVertical,
+  MoveHorizontal,
 } from 'lucide-react';
 import {
   createBlankPage,
@@ -46,9 +50,22 @@ import {
   relinkPdfForPages,
 } from '../utils/pdfTools';
 import { ChecklistPanel } from './ChecklistPanel';
-import { HandwritingCanvas } from './HandwritingCanvas';
+import { HandwritingCanvas, type PageScrollDirection } from './HandwritingCanvas';
+
+const SCROLL_DIR_STORAGE_KEY = 'qingzhi-scroll-dir-v1';
+
+function readStoredScrollDirection(): PageScrollDirection {
+  try {
+    const raw = window.localStorage.getItem(SCROLL_DIR_STORAGE_KEY);
+    if (raw === 'horizontal' || raw === 'vertical') return raw;
+  } catch {
+    // ignore storage errors
+  }
+  return 'vertical';
+}
 
 interface NoteEditorProps {
+  noteSessionKey?: string;
   draft: NoteDraft;
   isExistingNote: boolean;
   isSignedIn: boolean;
@@ -63,6 +80,7 @@ interface NoteEditorProps {
 }
 
 export const NoteEditor: React.FC<NoteEditorProps> = ({
+  noteSessionKey,
   draft,
   isExistingNote,
   isSignedIn,
@@ -105,11 +123,26 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
   const [confirmDeletePage, setConfirmDeletePage] = useState(false);
   const [templateMenuOpen, setTemplateMenuOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [renameOpen, setRenameOpen] = useState(false);
+  const [renameInput, setRenameInput] = useState('');
+  const [scrollDirection, setScrollDirectionState] = useState<PageScrollDirection>(() =>
+    readStoredScrollDirection()
+  );
+  const [scrollRequest, setScrollRequest] = useState<{ index: number; nonce: number } | null>(null);
   const [customTemplates, setCustomTemplates] = useState<StoredAssetRecord[]>([]);
   const [busyMessage, setBusyMessage] = useState<string | null>(null);
   const [editorNotice, setEditorNotice] = useState<string | null>(null);
   const [swipeToast, setSwipeToast] = useState<string | null>(null);
   const [pullUpState, setPullUpState] = useState<{ ready: boolean } | null>(null);
+
+  const setScrollDirection = (next: PageScrollDirection) => {
+    setScrollDirectionState(next);
+    try {
+      window.localStorage.setItem(SCROLL_DIR_STORAGE_KEY, next);
+    } catch {
+      // ignore storage errors
+    }
+  };
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const editorScrollRef = useRef<HTMLDivElement | null>(null);
@@ -126,6 +159,9 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
   const isPagedCanvasMode = draft.mode === 'mixed' || draft.mode === 'draw';
   const isLastPage = safeIndex === safePages.length - 1;
   const canAddPage = safePages.length < MAX_PAGES_PER_NOTE;
+
+  const safePagesRef = useRef(safePages);
+  safePagesRef.current = safePages;
 
   const totalEstimatedBytes = useMemo(
     () => serializePages(safePages).length,
@@ -189,6 +225,16 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
   const handleChangeStrokes = (nextStrokes: DrawingStroke[]) => {
     updateCurrentPage((p) => ({ ...p, strokes: nextStrokes }));
   };
+
+  const handleChangePageStrokes = useCallback(
+    (pageId: string, nextStrokes: DrawingStroke[]) => {
+      const nextPages = safePagesRef.current.map((p) =>
+        p.id === pageId ? { ...p, strokes: nextStrokes } : p
+      );
+      onChangeDraft({ pages: nextPages });
+    },
+    [onChangeDraft]
+  );
 
   const handleSelectTemplate = (style: PaperStyle) => {
     updateCurrentPage(
@@ -259,30 +305,49 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
     });
   }, []);
 
-  const handleAddBlankPageAfter = (fromSwipe = false) => {
-    if (safePages.length >= MAX_PAGES_PER_NOTE) {
+  const jumpToPage = useCallback(
+    (targetIdx: number) => {
+      const clamped = Math.min(Math.max(targetIdx, 0), safePagesRef.current.length - 1);
+      onChangeDraft({ activePageIndex: clamped });
+      if (scrollDirection === 'vertical') {
+        setScrollRequest((prev) => ({ index: clamped, nonce: (prev?.nonce || 0) + 1 }));
+      } else {
+        scrollToNewPageTop();
+      }
+    },
+    [onChangeDraft, scrollDirection, scrollToNewPageTop]
+  );
+
+  const handleAddBlankPageAfter = (fromSwipe = false, appendToEnd = false) => {
+    const pagesNow = safePagesRef.current;
+    if (pagesNow.length >= MAX_PAGES_PER_NOTE) {
       setEditorNotice(t.noticeMaxPages(MAX_PAGES_PER_NOTE));
       return;
     }
-    const baseStyle: PaperStyle = currentPage.pdfDocId ? 'lined' : currentPage.paperStyle;
-    const baseBg = !currentPage.pdfDocId && baseStyle === 'custom' ? currentPage.bgAssetId : undefined;
-    const newPage = createBlankPage(baseStyle, currentPage.pdfDocId ? '' : currentPage.paperColor, [], {
-      ...(baseBg ? { bgAssetId: baseBg, height: currentPage.height } : {}),
+    const refPage = appendToEnd ? pagesNow[pagesNow.length - 1] : currentPage;
+    const baseStyle: PaperStyle = refPage.pdfDocId ? 'lined' : refPage.paperStyle;
+    const baseBg = !refPage.pdfDocId && baseStyle === 'custom' ? refPage.bgAssetId : undefined;
+    const newPage = createBlankPage(baseStyle, refPage.pdfDocId ? '' : refPage.paperColor, [], {
+      ...(baseBg ? { bgAssetId: baseBg, height: refPage.height } : {}),
     });
-    const insertAt = safeIndex + 1;
+    const insertAt = appendToEnd ? pagesNow.length : safeIndex + 1;
     const nextPages = [
-      ...safePages.slice(0, insertAt),
+      ...pagesNow.slice(0, insertAt),
       newPage,
-      ...safePages.slice(insertAt),
+      ...pagesNow.slice(insertAt),
     ];
     onChangeDraft({
       pages: nextPages,
       activePageIndex: insertAt,
     });
     setEditorNotice(null);
+    if (scrollDirection === 'vertical') {
+      setScrollRequest((prev) => ({ index: insertAt, nonce: (prev?.nonce || 0) + 1 }));
+    } else if (fromSwipe) {
+      scrollToNewPageTop();
+    }
     if (fromSwipe) {
       showSwipeToast(t.swipeAddedPageToast(insertAt + 1));
-      scrollToNewPageTop();
     }
   };
 
@@ -290,11 +355,13 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
   const swipeAddPageRef = useRef<() => void>(() => {});
 
   useEffect(() => {
-    canPullUpAddRef.current = isPagedCanvasMode && isLastPage && canAddPage && !busyMessage;
-  }, [busyMessage, canAddPage, isLastPage, isPagedCanvasMode]);
+    const allowAtBottom = scrollDirection === 'vertical' ? true : isLastPage;
+    canPullUpAddRef.current = isPagedCanvasMode && allowAtBottom && canAddPage && !busyMessage;
+  }, [busyMessage, canAddPage, isLastPage, isPagedCanvasMode, scrollDirection]);
 
   useEffect(() => {
-    swipeAddPageRef.current = () => handleAddBlankPageAfter(true);
+    swipeAddPageRef.current = () =>
+      handleAddBlankPageAfter(true, scrollDirection === 'vertical');
   });
 
   // Pull up past the bottom of the last page to seamlessly append a new page
@@ -809,6 +876,18 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
                 <div className="more-menu-divider" />
                 <button
                   type="button"
+                  className="more-menu-item"
+                  onClick={() => {
+                    setRenameInput(draft.title || '');
+                    setRenameOpen(true);
+                    setMoreMenuOpen(false);
+                  }}
+                >
+                  <Pencil size={16} />
+                  <span>{t.renameNoteMenu}</span>
+                </button>
+                <button
+                  type="button"
                   className={`more-menu-item ${draft.pinned ? 'pinned' : ''}`}
                   onClick={() => {
                     onChangeDraft({ pinned: !draft.pinned });
@@ -968,49 +1047,27 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
         }}
       >
         <div className={`paper-sheet ${draft.mode === 'whiteboard' ? 'whiteboard-wide' : ''}`}>
-          <div className="writing-card">
-            <div className="title-row-inline">
-              <input
-                type="text"
-                className="note-title-input"
-                value={draft.title}
-                maxLength={MAX_NOTE_TITLE_LEN}
-                onChange={(e) => onChangeDraft({ title: e.target.value })}
-                placeholder={
-                  draft.mode === 'whiteboard'
-                    ? t.whiteboardTitlePlaceholder
-                    : t.noteTitlePlaceholder
-                }
+          {(draft.mode === 'mixed' || draft.mode === 'text') && (
+            <div className="writing-card">
+              <textarea
+                ref={textareaRef}
+                className="note-body-textarea"
+                value={draft.content}
+                maxLength={MAX_NOTE_CONTENT_LEN}
+                onChange={(e) => onChangeDraft({ content: e.target.value })}
+                placeholder={t.bodyPlaceholder}
               />
-              {draft.pinned && (
-                <span className="pinned-badge-inline">
-                  <Star size={12} fill="currentColor" />
-                  <span>{t.pinnedBadge}</span>
-                </span>
-              )}
+              <ChecklistPanel
+                items={draft.checklist}
+                onChange={(checklist) => onChangeDraft({ checklist })}
+              />
             </div>
-
-            {(draft.mode === 'mixed' || draft.mode === 'text') && (
-              <>
-                <textarea
-                  ref={textareaRef}
-                  className="note-body-textarea"
-                  value={draft.content}
-                  maxLength={MAX_NOTE_CONTENT_LEN}
-                  onChange={(e) => onChangeDraft({ content: e.target.value })}
-                  placeholder={t.bodyPlaceholder}
-                />
-                <ChecklistPanel
-                  items={draft.checklist}
-                  onChange={(checklist) => onChangeDraft({ checklist })}
-                />
-              </>
-            )}
-          </div>
+          )}
 
           {draft.mode === 'whiteboard' && (
             <HandwritingCanvas
               page={currentPage}
+              noteSessionKey={noteSessionKey}
               theme={theme}
               totalEstimatedBytes={totalEstimatedBytes}
               infinite
@@ -1026,7 +1083,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
                     type="button"
                     className="page-nav-btn"
                     disabled={safeIndex <= 0}
-                    onClick={() => onChangeDraft({ activePageIndex: safeIndex - 1 })}
+                    onClick={() => jumpToPage(safeIndex - 1)}
                   >
                     <ChevronLeft size={16} />
                     <span>{t.prevPage}</span>
@@ -1041,11 +1098,34 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
                     type="button"
                     className="page-nav-btn"
                     disabled={safeIndex >= safePages.length - 1}
-                    onClick={() => onChangeDraft({ activePageIndex: safeIndex + 1 })}
+                    onClick={() => jumpToPage(safeIndex + 1)}
                   >
                     <span>{t.nextPage}</span>
                     <ChevronRight size={16} />
                   </button>
+
+                  <div className="scroll-dir-segmented" role="group" aria-label={t.scrollDirAria}>
+                    <button
+                      type="button"
+                      className={`scroll-dir-btn ${scrollDirection === 'vertical' ? 'active' : ''}`}
+                      onClick={() => setScrollDirection('vertical')}
+                      title={t.scrollVerticalTitle}
+                      aria-pressed={scrollDirection === 'vertical'}
+                    >
+                      <MoveVertical size={13} />
+                      <span>{t.scrollVertical}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={`scroll-dir-btn ${scrollDirection === 'horizontal' ? 'active' : ''}`}
+                      onClick={() => setScrollDirection('horizontal')}
+                      title={t.scrollHorizontalTitle}
+                      aria-pressed={scrollDirection === 'horizontal'}
+                    >
+                      <MoveHorizontal size={13} />
+                      <span>{t.scrollHorizontal}</span>
+                    </button>
+                  </div>
                 </div>
 
                 <div className="page-actions-group">
@@ -1075,7 +1155,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
                     type="button"
                     className="page-action-pill accent"
                     disabled={Boolean(busyMessage) || !canAddPage}
-                    onClick={() => handleAddBlankPageAfter(false)}
+                    onClick={() => handleAddBlankPageAfter(false, false)}
                     title={t.addPageTitle}
                   >
                     <Plus size={15} />
@@ -1112,7 +1192,7 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
                       key={p.id}
                       type="button"
                       className={`page-pill ${idx === safeIndex ? 'active' : ''}`}
-                      onClick={() => onChangeDraft({ activePageIndex: idx })}
+                      onClick={() => jumpToPage(idx)}
                     >
                       <span>{t.pagePill(idx + 1)}</span>
                       {p.strokes.length > 0 && <i className="ink-dot" />}
@@ -1123,6 +1203,12 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
 
               <HandwritingCanvas
                 page={currentPage}
+                pages={safePages}
+                activePageIndex={safeIndex}
+                noteSessionKey={noteSessionKey}
+                scrollDirection={scrollDirection}
+                scrollContainerRef={editorScrollRef}
+                scrollRequest={scrollRequest}
                 theme={theme}
                 totalEstimatedBytes={totalEstimatedBytes}
                 canFlipPrev={safeIndex > 0}
@@ -1130,31 +1216,35 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
                 isLastPage={isLastPage}
                 canAddPage={canAddPage && !busyMessage}
                 onChangeStrokes={handleChangeStrokes}
+                onChangePageStrokes={handleChangePageStrokes}
+                onActivePageChange={(idx) => onChangeDraft({ activePageIndex: idx })}
                 onRelinkPdf={handleRelinkPdf}
                 onFlipPrev={() => {
-                  if (safeIndex > 0) {
-                    onChangeDraft({ activePageIndex: safeIndex - 1 });
-                    scrollToNewPageTop();
-                  }
+                  if (safeIndex > 0) jumpToPage(safeIndex - 1);
                 }}
                 onFlipNext={() => {
-                  if (safeIndex < safePages.length - 1) {
-                    onChangeDraft({ activePageIndex: safeIndex + 1 });
-                    scrollToNewPageTop();
-                  }
+                  if (safeIndex < safePages.length - 1) jumpToPage(safeIndex + 1);
                 }}
-                onSwipeAddPage={() => handleAddBlankPageAfter(true)}
+                onSwipeAddPage={() =>
+                  handleAddBlankPageAfter(true, scrollDirection === 'vertical')
+                }
               />
 
-              {isLastPage && canAddPage && (
+              {canAddPage && (scrollDirection === 'vertical' || isLastPage) && (
                 <button
                   type="button"
                   className="last-page-swipe-hint"
                   disabled={Boolean(busyMessage)}
-                  onClick={() => handleAddBlankPageAfter(true)}
+                  onClick={() =>
+                    handleAddBlankPageAfter(true, scrollDirection === 'vertical')
+                  }
                 >
                   <Plus size={15} />
-                  <span>{t.swipeBottomAddHint}</span>
+                  <span>
+                    {scrollDirection === 'vertical'
+                      ? t.swipeBottomAddHintVertical
+                      : t.swipeBottomAddHint}
+                  </span>
                 </button>
               )}
             </>
@@ -1177,6 +1267,60 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
         >
           <Plus size={16} />
           <span>{pullUpState.ready ? t.swipeAddReady : t.swipePullUpHint}</span>
+        </div>
+      )}
+
+      {renameOpen && (
+        <div
+          className="modal-backdrop"
+          onClick={() => setRenameOpen(false)}
+          role="dialog"
+          aria-modal="true"
+        >
+          <form
+            className="modal-card shelf-form-modal"
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={(e) => {
+              e.preventDefault();
+              onChangeDraft({ title: renameInput.trim().slice(0, MAX_NOTE_TITLE_LEN) });
+              setRenameOpen(false);
+            }}
+          >
+            <div className="modal-header">
+              <h2>{t.shelfRenameTitle}</h2>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => setRenameOpen(false)}
+                aria-label={t.installClose}
+              >
+                <X size={20} />
+              </button>
+            </div>
+            <div className="shelf-modal-fields">
+              <input
+                type="text"
+                className="mini-input lg-input"
+                placeholder={t.renameNotePlaceholder}
+                maxLength={MAX_NOTE_TITLE_LEN}
+                value={renameInput}
+                onChange={(e) => setRenameInput(e.target.value)}
+                autoFocus
+              />
+            </div>
+            <div className="modal-footer gap-actions">
+              <button
+                type="button"
+                className="secondary-btn"
+                onClick={() => setRenameOpen(false)}
+              >
+                {t.cancel}
+              </button>
+              <button type="submit" className="primary-btn">
+                {t.shelfSaveBtn}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </main>
