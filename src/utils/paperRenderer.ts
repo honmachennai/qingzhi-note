@@ -1,4 +1,5 @@
 import type { DrawingStroke, LineStyle, NotebookPage, PaperStyle, ThemeMode } from '../types';
+import { isHexColorDark } from './customColors';
 
 export interface PaperPalette {
   bg: string;
@@ -11,6 +12,16 @@ export interface PaperPalette {
 
 export function resolvePaperPalette(paperColor: string, theme: ThemeMode): PaperPalette {
   if (paperColor) {
+    if (isHexColorDark(paperColor)) {
+      return {
+        bg: paperColor,
+        line: 'rgba(235, 235, 245, 0.14)',
+        accentLine: 'rgba(96, 165, 250, 0.45)',
+        dot: 'rgba(235, 235, 245, 0.26)',
+        label: 'rgba(235, 235, 245, 0.56)',
+        isDark: true,
+      };
+    }
     return {
       bg: paperColor,
       line: 'rgba(110, 100, 86, 0.17)',

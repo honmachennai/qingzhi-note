@@ -45,8 +45,14 @@ export const PAPER_COLORS = [
   { id: 'pure', label: '纯净冷白', value: '#FFFFFF' },
   { id: 'snow', label: '柔和冰白', value: '#F8FAFC' },
   { id: 'cream', label: '护眼米黄', value: '#F7EEDB' },
+  { id: 'kraft', label: '复古牛皮', value: '#EFE2CB' },
+  { id: 'blush', label: '樱花淡粉', value: '#FDF2F4' },
+  { id: 'peach', label: '柔光蜜桃', value: '#FFF4EB' },
   { id: 'sage', label: '淡青绿', value: '#EEF6F0' },
   { id: 'mist', label: '云朵浅蓝', value: '#EFF5FC' },
+  { id: 'lavender', label: '雾感浅紫', value: '#F4F1FA' },
+  { id: 'slate', label: '深夜石板', value: '#1F2430' },
+  { id: 'chalkboard', label: '黑板深绿', value: '#1D332B' },
 ] as const;
 
 export const EDITOR_MODES = ['mixed', 'text', 'draw', 'whiteboard'] as const;

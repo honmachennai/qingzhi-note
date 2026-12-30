@@ -24,6 +24,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Plus,
+  Palette,
 } from 'lucide-react';
 import {
   MAX_DRAWING_JSON_LEN,
@@ -52,6 +53,13 @@ import {
   translateStroke,
   type Bounds,
 } from '../utils/lasso';
+import {
+  addCustomColor,
+  loadCustomColors,
+  normalizeHexColor,
+  removeCustomColor,
+  sanitizeHexDigits,
+} from '../utils/customColors';
 
 export type PageScrollDirection = 'vertical' | 'horizontal';
 
@@ -88,18 +96,28 @@ type ActiveTool = 'fountain' | 'ballpoint' | 'pencil' | 'highlighter' | 'eraser'
 
 const INK_COLOR_VALUES = [
   '#23201B',
-  '#2F6F5E',
-  '#2E5FA8',
-  '#C87D32',
+  '#64748B',
   '#C44536',
-  '#6C5FA7',
+  '#E11D74',
+  '#EA580C',
+  '#92400E',
+  '#2F6F5E',
+  '#16A34A',
+  '#0D9488',
+  '#2563EB',
+  '#7C3AED',
+  '#F8FAFC',
 ] as const;
 
 const HIGHLIGHTER_COLOR_VALUES = [
   '#FACC15',
-  '#4ADE80',
-  '#38BDF8',
+  '#FDBA74',
   '#FB7185',
+  '#F0ABFC',
+  '#C4B5FD',
+  '#38BDF8',
+  '#5EEAD4',
+  '#4ADE80',
 ] as const;
 
 const STROKE_SIZE_VALUES = [2.6, 4.8, 8.5] as const;
@@ -477,6 +495,15 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
   const [tool, setTool] = useState<ActiveTool>('fountain');
   const [inkColor, setInkColor] = useState<string>(INK_COLOR_VALUES[0]);
   const [highlighterColor, setHighlighterColor] = useState<string>(HIGHLIGHTER_COLOR_VALUES[0]);
+  const [customInkColors, setCustomInkColors] = useState<string[]>(() =>
+    loadCustomColors('ink')
+  );
+  const [customHighlighterColors, setCustomHighlighterColors] = useState<string[]>(() =>
+    loadCustomColors('highlighter')
+  );
+  const [colorPaletteOpen, setColorPaletteOpen] = useState<boolean>(false);
+  const [brushHexInput, setBrushHexInput] = useState<string>('2563EB');
+  const [brushHexError, setBrushHexError] = useState<boolean>(false);
   const [size, setSize] = useState<number>(STROKE_SIZE_VALUES[1]);
   const [lineStyle, setLineStyle] = useState<LineStyle>('solid');
 
@@ -1472,6 +1499,7 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
 
     e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
+    if (colorPaletteOpen) setColorPaletteOpen(false);
 
     // Sync active page indicator silently when user starts writing on a visible page in vertical mode
     if (isVerticalMultiRef.current && targetIndex !== activePageIndexRef.current) {
@@ -1937,9 +1965,66 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
     link.click();
   };
 
-  const activePalette = tool === 'highlighter' ? highlighterColors : inkColors;
-  const currentSelectedColor = tool === 'highlighter' ? highlighterColor : inkColor;
+  const isHighlighterActive = tool === 'highlighter';
+  const activePalette = isHighlighterActive ? highlighterColors : inkColors;
+  const activeCustomColors = isHighlighterActive ? customHighlighterColors : customInkColors;
+  const currentSelectedColor = isHighlighterActive ? highlighterColor : inkColor;
   const displayZoomPct = Math.round((infinite ? camera.scale : zoom) * 100);
+
+  const applyBrushColor = (colorValue: string) => {
+    if (isHighlighterActive) {
+      setHighlighterColor(colorValue);
+    } else {
+      setInkColor(colorValue);
+      if (tool === 'eraser' || tool === 'lasso' || tool === 'pan') {
+        selectTool(lastBrushToolRef.current);
+      }
+    }
+  };
+
+  // Compact quick-bar swatches: top curated presets + recently saved custom colors + active color
+  const quickColors = useMemo(() => {
+    const out: Array<{ label: string; value: string }> = [];
+    const seen = new Set<string>();
+    const pushUnique = (label: string, value: string) => {
+      const upper = value.toUpperCase();
+      if (seen.has(upper)) return;
+      seen.add(upper);
+      out.push({ label, value });
+    };
+
+    const basePresets = isHighlighterActive ? activePalette.slice(0, 6) : activePalette.slice(0, 7);
+    for (const p of basePresets) pushUnique(p.label, p.value);
+    for (const hex of activeCustomColors.slice(0, 2)) pushUnique(hex, hex);
+
+    if (!seen.has(currentSelectedColor.toUpperCase())) {
+      const presetMatch = activePalette.find(
+        (p) => p.value.toUpperCase() === currentSelectedColor.toUpperCase()
+      );
+      pushUnique(presetMatch ? presetMatch.label : currentSelectedColor, currentSelectedColor);
+    }
+    return out;
+  }, [activeCustomColors, activePalette, currentSelectedColor, isHighlighterActive]);
+
+  const handleAddCustomBrushHex = (e: React.FormEvent) => {
+    e.preventDefault();
+    const kind = isHighlighterActive ? 'highlighter' : 'ink';
+    const currentList = isHighlighterActive ? customHighlighterColors : customInkColors;
+    const res = addCustomColor(kind, currentList, brushHexInput);
+    if (!res.hex) {
+      setBrushHexError(true);
+      return;
+    }
+    setBrushHexError(false);
+    if (isHighlighterActive) {
+      setCustomHighlighterColors(res.next);
+    } else {
+      setCustomInkColors(res.next);
+    }
+    setBrushHexInput(res.hex.slice(1));
+    applyBrushColor(res.hex);
+    showToast(t.toastCustomColorAdded(res.hex));
+  };
 
   return (
     <section
@@ -2021,12 +2106,12 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
           <div className="pen-divider" />
 
           <div className="pen-group" aria-label={t.colorsAria}>
-            {activePalette.map((c) => (
+            {quickColors.map((c) => (
               <button
                 key={c.value}
                 type="button"
                 className={`color-dot ${
-                  currentSelectedColor === c.value &&
+                  currentSelectedColor.toUpperCase() === c.value.toUpperCase() &&
                   tool !== 'eraser' &&
                   tool !== 'lasso' &&
                   tool !== 'pan'
@@ -2036,18 +2121,29 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
                 style={{ backgroundColor: c.value }}
                 title={c.label}
                 aria-label={c.label}
-                onClick={() => {
-                  if (tool === 'highlighter') {
-                    setHighlighterColor(c.value);
-                  } else {
-                    setInkColor(c.value);
-                    if (tool === 'eraser' || tool === 'lasso' || tool === 'pan') {
-                      selectTool(lastBrushToolRef.current);
-                    }
-                  }
-                }}
+                onClick={() => applyBrushColor(c.value)}
               />
             ))}
+            <button
+              type="button"
+              className={`color-more-btn ${colorPaletteOpen ? 'active' : ''}`}
+              title={t.moreColorsBtnTitle}
+              aria-label={t.moreColorsBtnTitle}
+              aria-expanded={colorPaletteOpen}
+              onClick={() => {
+                setColorPaletteOpen((open) => {
+                  const next = !open;
+                  if (next) {
+                    setBrushHexInput(sanitizeHexDigits(currentSelectedColor) || '2563EB');
+                    setBrushHexError(false);
+                  }
+                  return next;
+                });
+              }}
+            >
+              <Palette size={14} />
+              <Plus size={11} />
+            </button>
           </div>
 
           <div className="pen-divider" />
@@ -2065,6 +2161,151 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
             ))}
           </div>
         </div>
+
+        {/* Expandable Color Studio Panel (All presets + Saved custom swatches + 6-digit Hex creator) */}
+        {colorPaletteOpen && (
+          <div className="color-studio-panel" role="region" aria-label={t.moreColorsPopoverAria}>
+            <div className="color-studio-head">
+              <span className="popover-title">{t.hexPresetSection}</span>
+              <button
+                type="button"
+                className="icon-tiny-btn"
+                onClick={() => setColorPaletteOpen(false)}
+                aria-label={t.installClose}
+              >
+                <X size={15} />
+              </button>
+            </div>
+
+            <div className="color-studio-swatches">
+              {activePalette.map((c) => {
+                const isSelected =
+                  currentSelectedColor.toUpperCase() === c.value.toUpperCase() &&
+                  tool !== 'eraser' &&
+                  tool !== 'lasso' &&
+                  tool !== 'pan';
+                return (
+                  <button
+                    key={c.value}
+                    type="button"
+                    className={`color-studio-chip ${isSelected ? 'active' : ''}`}
+                    onClick={() => {
+                      applyBrushColor(c.value);
+                      setBrushHexInput(sanitizeHexDigits(c.value));
+                    }}
+                    title={`${c.label} (${c.value})`}
+                  >
+                    <span className="color-studio-dot" style={{ backgroundColor: c.value }} />
+                    <span>{c.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {activeCustomColors.length > 0 && (
+              <div className="color-studio-block">
+                <div className="popover-subtitle">{t.hexSavedSection}</div>
+                <div className="color-studio-swatches">
+                  {activeCustomColors.map((hex) => {
+                    const isSelected =
+                      currentSelectedColor.toUpperCase() === hex.toUpperCase() &&
+                      tool !== 'eraser' &&
+                      tool !== 'lasso' &&
+                      tool !== 'pan';
+                    return (
+                      <span
+                        key={hex}
+                        className={`color-studio-chip custom-hex-chip ${isSelected ? 'active' : ''}`}
+                      >
+                        <button
+                          type="button"
+                          className="custom-hex-select-btn"
+                          onClick={() => {
+                            applyBrushColor(hex);
+                            setBrushHexInput(hex.slice(1));
+                          }}
+                        >
+                          <span className="color-studio-dot" style={{ backgroundColor: hex }} />
+                          <span className="hex-code-text">{hex}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="custom-hex-del-btn"
+                          aria-label={t.hexRemoveColorAria}
+                          title={t.hexRemoveColorAria}
+                          onClick={() => {
+                            if (isHighlighterActive) {
+                              setCustomHighlighterColors((prev) =>
+                                removeCustomColor('highlighter', prev, hex)
+                              );
+                            } else {
+                              setCustomInkColors((prev) => removeCustomColor('ink', prev, hex));
+                            }
+                          }}
+                        >
+                          <X size={11} />
+                        </button>
+                      </span>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <form className="hex-adder-form inline-studio" onSubmit={handleAddCustomBrushHex}>
+              <div className="popover-subtitle">{t.hexCustomSection}</div>
+              <div className="hex-adder-row">
+                <label className="hex-wheel-btn" title={t.hexColorWheelAria}>
+                  <input
+                    type="color"
+                    className="hex-wheel-native"
+                    aria-label={t.hexColorWheelAria}
+                    value={normalizeHexColor(brushHexInput) || '#2563EB'}
+                    onChange={(e) => {
+                      setBrushHexInput(sanitizeHexDigits(e.target.value));
+                      setBrushHexError(false);
+                    }}
+                  />
+                  <span
+                    className="hex-wheel-swatch"
+                    style={{
+                      backgroundColor: normalizeHexColor(brushHexInput) || '#2563EB',
+                    }}
+                  />
+                </label>
+
+                <div className="hex-input-box">
+                  <span className="hex-hash-prefix" aria-hidden="true">
+                    #
+                  </span>
+                  <input
+                    type="text"
+                    className="hex-digits-input"
+                    value={brushHexInput}
+                    maxLength={7}
+                    spellCheck={false}
+                    autoComplete="off"
+                    placeholder={t.hexPenPlaceholder}
+                    onChange={(e) => {
+                      setBrushHexInput(sanitizeHexDigits(e.target.value));
+                      if (brushHexError) setBrushHexError(false);
+                    }}
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  className="hex-add-submit-btn"
+                  disabled={!normalizeHexColor(brushHexInput)}
+                >
+                  <Plus size={14} />
+                  <span>{t.hexAddAndUseBtn}</span>
+                </button>
+              </div>
+              {brushHexError && <p className="hex-error-text">{t.hexInvalidHint}</p>}
+            </form>
+          </div>
+        )}
 
         {/* Secondary controls: line style, hand-drag/pen-write, auto-shape, zoom/whiteboard nav, undo/redo */}
         <div className="pen-subbar">
@@ -2269,6 +2510,17 @@ export const HandwritingCanvas: React.FC<HandwritingCanvasProps> = ({
                       title={t.recolorTo(c.label)}
                       aria-label={t.recolorTo(c.label)}
                       onClick={() => handleRecolorSelected(c.value)}
+                    />
+                  ))}
+                  {customInkColors.map((hex) => (
+                    <button
+                      key={`custom-${hex}`}
+                      type="button"
+                      className="color-dot small-dot"
+                      style={{ backgroundColor: hex }}
+                      title={t.recolorTo(hex)}
+                      aria-label={t.recolorTo(hex)}
+                      onClick={() => handleRecolorSelected(hex)}
                     />
                   ))}
                 </div>

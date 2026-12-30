@@ -51,6 +51,13 @@ import {
 } from '../utils/pdfTools';
 import { ChecklistPanel } from './ChecklistPanel';
 import { HandwritingCanvas, type PageScrollDirection } from './HandwritingCanvas';
+import {
+  addCustomColor,
+  loadCustomColors,
+  normalizeHexColor,
+  removeCustomColor,
+  sanitizeHexDigits,
+} from '../utils/customColors';
 
 const SCROLL_DIR_STORAGE_KEY = 'qingzhi-scroll-dir-v1';
 
@@ -108,8 +115,14 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
     pure: t.paperColorPure,
     snow: t.paperColorSnow,
     cream: t.paperColorCream,
+    kraft: t.paperColorKraft,
+    blush: t.paperColorBlush,
+    peach: t.paperColorPeach,
     sage: t.paperColorSage,
     mist: t.paperColorMist,
+    lavender: t.paperColorLavender,
+    slate: t.paperColorSlate,
+    chalkboard: t.paperColorChalkboard,
   };
 
   const modeOptions: { value: EditorMode; label: string; icon: React.ReactNode }[] = [
@@ -125,6 +138,11 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
   const [renameInput, setRenameInput] = useState('');
+  const [customPaperColors, setCustomPaperColors] = useState<string[]>(() =>
+    loadCustomColors('paper')
+  );
+  const [paperHexInput, setPaperHexInput] = useState('F7EEDB');
+  const [paperHexError, setPaperHexError] = useState(false);
   const [scrollDirection, setScrollDirectionState] = useState<PageScrollDirection>(() =>
     readStoredScrollDirection()
   );
@@ -783,7 +801,9 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
                         key={c.id}
                         type="button"
                         className={`paper-color-chip ${
-                          currentPage.paperColor === c.value ? 'active' : ''
+                          currentPage.paperColor.toUpperCase() === c.value.toUpperCase()
+                            ? 'active'
+                            : ''
                         }`}
                         onClick={() => handleSelectPaperColor(c.value)}
                       >
@@ -799,6 +819,120 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
                       </button>
                     ))}
                   </div>
+
+                  {customPaperColors.length > 0 && (
+                    <div className="custom-hex-saved-block">
+                      <div className="popover-subtitle">{t.hexSavedSection}</div>
+                      <div className="paper-color-row">
+                        {customPaperColors.map((hex) => {
+                          const isActive =
+                            currentPage.paperColor.toUpperCase() === hex.toUpperCase();
+                          return (
+                            <span
+                              key={hex}
+                              className={`paper-color-chip custom-hex-chip ${
+                                isActive ? 'active' : ''
+                              }`}
+                            >
+                              <button
+                                type="button"
+                                className="custom-hex-select-btn"
+                                onClick={() => handleSelectPaperColor(hex)}
+                              >
+                                <span
+                                  className="paper-swatch"
+                                  style={{ background: hex }}
+                                />
+                                <span className="hex-code-text">{hex}</span>
+                              </button>
+                              <button
+                                type="button"
+                                className="custom-hex-del-btn"
+                                aria-label={t.hexRemoveColorAria}
+                                title={t.hexRemoveColorAria}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setCustomPaperColors((prev) =>
+                                    removeCustomColor('paper', prev, hex)
+                                  );
+                                }}
+                              >
+                                <X size={11} />
+                              </button>
+                            </span>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  <form
+                    className="hex-adder-form"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const res = addCustomColor('paper', customPaperColors, paperHexInput);
+                      if (!res.hex) {
+                        setPaperHexError(true);
+                        return;
+                      }
+                      setPaperHexError(false);
+                      setCustomPaperColors(res.next);
+                      setPaperHexInput(res.hex.slice(1));
+                      handleSelectPaperColor(res.hex);
+                    }}
+                  >
+                    <div className="popover-subtitle">{t.hexCustomSection}</div>
+                    <div className="hex-adder-row">
+                      <label className="hex-wheel-btn" title={t.hexColorWheelAria}>
+                        <input
+                          type="color"
+                          className="hex-wheel-native"
+                          aria-label={t.hexColorWheelAria}
+                          value={normalizeHexColor(paperHexInput) || '#F7EEDB'}
+                          onChange={(e) => {
+                            const digits = sanitizeHexDigits(e.target.value);
+                            setPaperHexInput(digits);
+                            setPaperHexError(false);
+                          }}
+                        />
+                        <span
+                          className="hex-wheel-swatch"
+                          style={{
+                            backgroundColor: normalizeHexColor(paperHexInput) || '#F7EEDB',
+                          }}
+                        />
+                      </label>
+
+                      <div className="hex-input-box">
+                        <span className="hex-hash-prefix" aria-hidden="true">
+                          #
+                        </span>
+                        <input
+                          type="text"
+                          className="hex-digits-input"
+                          value={paperHexInput}
+                          maxLength={7}
+                          spellCheck={false}
+                          autoComplete="off"
+                          placeholder={t.hexInputPlaceholder}
+                          onChange={(e) => {
+                            setPaperHexInput(sanitizeHexDigits(e.target.value));
+                            if (paperHexError) setPaperHexError(false);
+                          }}
+                        />
+                      </div>
+
+                      <button
+                        type="submit"
+                        className="hex-add-submit-btn"
+                        disabled={!normalizeHexColor(paperHexInput)}
+                      >
+                        <Plus size={14} />
+                        <span>{t.hexAddBtn}</span>
+                      </button>
+                    </div>
+                    {paperHexError && <p className="hex-error-text">{t.hexInvalidHint}</p>}
+                  </form>
                 </div>
 
                 <div className="popover-section">
