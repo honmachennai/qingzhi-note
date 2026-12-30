@@ -43,8 +43,7 @@ import {
   type NoteDraft,
   type ThemeMode,
 } from './types';
-import { Sidebar, type FilterKey } from './components/Sidebar';
-import { NoteList } from './components/NoteList';
+import { LibraryShelf, type ShelfLocation } from './components/LibraryShelf';
 import { NoteEditor } from './components/NoteEditor';
 import { IpadInstallModal } from './components/IpadInstallModal';
 import { IcloudBackupModal, type RestoreSummary } from './components/IcloudBackupModal';
@@ -54,6 +53,7 @@ import {
   parseAndSanitizeBackupFile,
 } from './utils/backup';
 import { importPortableMediaAssets } from './utils/assetStore';
+import { importPdfFileToPages } from './utils/pdfTools';
 import { getStrings, useI18n } from './i18n';
 
 function noteToDraft(note: Note): NoteDraft {
@@ -88,21 +88,6 @@ function sortByCreated<T extends { createdAt?: { toMillis?: () => number } | nul
   });
 }
 
-function collectDescendantFolderIds(rootId: string, folders: Folder[]): Set<string> {
-  const result = new Set<string>([rootId]);
-  let grew = true;
-  while (grew) {
-    grew = false;
-    for (const f of folders) {
-      if (f.parentId && result.has(f.parentId) && !result.has(f.id)) {
-        result.add(f.id);
-        grew = true;
-      }
-    }
-  }
-  return result;
-}
-
 export const App: React.FC = () => {
   const { locale, t } = useI18n();
   const [user, setUser] = useState<User | null>(null);
@@ -110,8 +95,11 @@ export const App: React.FC = () => {
   const [notebooks, setNotebooks] = useState<Notebook[]>([]);
   const [notes, setNotes] = useState<Note[]>([]);
 
-  const [activeFilter, setActiveFilter] = useState<FilterKey>({ type: 'all' });
+  // Two-view drill-down navigation: Bookshelf cover library <-> Full-screen editor
+  const [view, setView] = useState<'library' | 'editor'>('library');
+  const [shelfLocation, setShelfLocation] = useState<ShelfLocation>({ type: 'all' });
   const [searchQuery, setSearchQuery] = useState('');
+
   const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null);
   const [draft, setDraft] = useState<NoteDraft>(() => createEmptyDraft());
   const [saveStatus, setSaveStatus] = useState<
@@ -121,11 +109,9 @@ export const App: React.FC = () => {
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
   const [hasPendingSync, setHasPendingSync] = useState<boolean>(false);
+  const [importingMessage, setImportingMessage] = useState<string | null>(null);
 
   const [theme, setTheme] = useState<ThemeMode>('light');
-  const [focusMode, setFocusMode] = useState(false);
-  const [drawerOpen, setDrawerOpen] = useState(false);
-  const [mobileShowEditor, setMobileShowEditor] = useState(true);
   const [installModalOpen, setInstallModalOpen] = useState(false);
   const [backupModalOpen, setBackupModalOpen] = useState(false);
 
@@ -192,6 +178,7 @@ export const App: React.FC = () => {
         setNotes([]);
         setSelectedNoteId(null);
         setHasPendingSync(false);
+        setShelfLocation({ type: 'all' });
         return;
       }
 
@@ -347,6 +334,20 @@ export const App: React.FC = () => {
     []
   );
 
+  const flushPendingSave = useCallback(() => {
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+      if (userRef.current && selectedNoteIdRef.current) {
+        void persistDraftToFirestore(
+          userRef.current,
+          selectedNoteIdRef.current,
+          draftRef.current
+        );
+      }
+    }
+  }, [persistDraftToFirestore]);
+
   const scheduleAutoSave = useCallback(() => {
     if (saveTimerRef.current !== null) {
       window.clearTimeout(saveTimerRef.current);
@@ -393,89 +394,201 @@ export const App: React.FC = () => {
     await persistDraftToFirestore(activeUser, selectedNoteIdRef.current, draftRef.current);
   }, [ensureSignedInUser, persistDraftToFirestore]);
 
-  const handleCreateNewNote = useCallback(async () => {
-    if (saveTimerRef.current !== null) {
-      window.clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = null;
-    }
-    let defaultNotebookId = '';
-    if (activeFilter.type === 'notebook') {
-      defaultNotebookId = activeFilter.id;
-    } else if (activeFilter.type === 'folder') {
-      const folderIds = collectDescendantFolderIds(activeFilter.id, folders);
-      const firstNb = notebooks.find((nb) => nb.folderId && folderIds.has(nb.folderId));
-      defaultNotebookId = firstNb ? firstNb.id : '';
-    }
+  const handleBackToLibrary = useCallback(() => {
+    flushPendingSave();
+    setView('library');
+  }, [flushPendingSave]);
 
-    const freshDraft = createEmptyDraft(defaultNotebookId);
-    const activeUser = await ensureSignedInUser();
-    if (!activeUser) return;
+  const handleCreateNewNote = useCallback(
+    async (mode: 'mixed' | 'whiteboard' = 'mixed', notebookId = '') => {
+      flushPendingSave();
+      const safeNbId =
+        notebookId && notebooks.some((nb) => nb.id === notebookId) ? notebookId : '';
+      const freshDraft: NoteDraft = {
+        ...createEmptyDraft(safeNbId),
+        mode,
+        paperStyle: mode === 'whiteboard' ? 'dotted' : 'lined',
+      };
 
-    setDraft(freshDraft);
-    draftRef.current = freshDraft;
-    setSelectedNoteId(null);
-    selectedNoteIdRef.current = null;
-    setMobileShowEditor(true);
-    await persistDraftToFirestore(activeUser, null, freshDraft);
-  }, [activeFilter, ensureSignedInUser, folders, notebooks, persistDraftToFirestore]);
+      setDraft(freshDraft);
+      draftRef.current = freshDraft;
+      setSelectedNoteId(null);
+      selectedNoteIdRef.current = null;
+      setSaveStatus('idle');
+      setView('editor');
 
-  const handleSelectNote = useCallback(
-    (note: Note) => {
-      if (saveTimerRef.current !== null) {
-        window.clearTimeout(saveTimerRef.current);
-        saveTimerRef.current = null;
-        if (userRef.current && selectedNoteIdRef.current) {
-          void persistDraftToFirestore(
-            userRef.current,
-            selectedNoteIdRef.current,
-            draftRef.current
-          );
-        }
+      // Guests can write immediately without a login wall; signed-in users persist immediately
+      if (auth.currentUser) {
+        await persistDraftToFirestore(auth.currentUser, null, freshDraft);
       }
+    },
+    [flushPendingSave, notebooks, persistDraftToFirestore]
+  );
+
+  const handleImportPdfFromLibrary = useCallback(
+    async (file: File, notebookId = '') => {
+      const s = getStrings();
+      setImportingMessage(s.busyOpeningPdf);
+      setBanner(null);
+      try {
+        const result = await importPdfFileToPages(file, (cur, total) => {
+          setImportingMessage(getStrings().busyImportingPdfPage(cur, total));
+        });
+        const safeNbId =
+          notebookId && notebooks.some((nb) => nb.id === notebookId) ? notebookId : '';
+        const title = file.name.replace(/\.pdf$/i, '').slice(0, MAX_NOTE_TITLE_LEN);
+        const freshDraft: NoteDraft = {
+          notebookId: safeNbId,
+          title,
+          content: '',
+          checklist: [],
+          pages: result.pages,
+          activePageIndex: 0,
+          paperStyle: 'blank',
+          mode: 'draw',
+          pinned: false,
+        };
+
+        setDraft(freshDraft);
+        draftRef.current = freshDraft;
+        setSelectedNoteId(null);
+        selectedNoteIdRef.current = null;
+        setSaveStatus('dirty');
+        setView('editor');
+
+        if (auth.currentUser) {
+          await persistDraftToFirestore(auth.currentUser, null, freshDraft);
+        }
+      } catch (err: unknown) {
+        setBanner({
+          message:
+            err instanceof Error
+              ? getStrings().noticePdfFailedPrefix(err.message)
+              : getStrings().noticePdfFailedGeneric,
+        });
+      } finally {
+        setImportingMessage(null);
+      }
+    },
+    [notebooks, persistDraftToFirestore]
+  );
+
+  const handleOpenNote = useCallback(
+    (note: Note) => {
+      flushPendingSave();
       setSelectedNoteId(note.id);
       selectedNoteIdRef.current = note.id;
       const loaded = noteToDraft(note);
       setDraft(loaded);
       draftRef.current = loaded;
       setSaveStatus('saved');
-      setMobileShowEditor(true);
+      setView('editor');
     },
-    [persistDraftToFirestore]
+    [flushPendingSave]
   );
 
-  const handleDeleteNote = useCallback(async () => {
-    const idToDelete = selectedNoteIdRef.current;
-    if (!idToDelete || !auth.currentUser) return;
-    if (saveTimerRef.current !== null) {
-      window.clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = null;
-    }
-    const delPromise = deleteDoc(doc(db, 'notes', idToDelete));
-    const resetLocal = () => {
-      setSelectedNoteId(null);
-      selectedNoteIdRef.current = null;
-      const fresh = createEmptyDraft();
-      setDraft(fresh);
-      draftRef.current = fresh;
-      setSaveStatus('idle');
-      setMobileShowEditor(false);
-    };
+  const handleDeleteNoteById = useCallback(
+    async (idToDelete: string) => {
+      if (!idToDelete || !auth.currentUser) return;
+      if (selectedNoteIdRef.current === idToDelete && saveTimerRef.current !== null) {
+        window.clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+      const delPromise = deleteDoc(doc(db, 'notes', idToDelete));
+      const cleanupLocal = () => {
+        if (selectedNoteIdRef.current === idToDelete) {
+          setSelectedNoteId(null);
+          selectedNoteIdRef.current = null;
+          const fresh = createEmptyDraft();
+          setDraft(fresh);
+          draftRef.current = fresh;
+          setSaveStatus('idle');
+          setView('library');
+        }
+      };
 
-    if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      resetLocal();
-      delPromise.catch((err) => {
-        setBanner({ message: getStrings().errSyncDeleteNote });
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        cleanupLocal();
+        delPromise.catch((err) => {
+          setBanner({ message: getStrings().errSyncDeleteNote });
+          handleFirestoreError(err, OperationType.DELETE, `notes/${idToDelete}`);
+        });
+        return;
+      }
+
+      try {
+        await delPromise;
+        cleanupLocal();
+      } catch (err) {
+        setBanner({ message: getStrings().errDeleteNote });
         handleFirestoreError(err, OperationType.DELETE, `notes/${idToDelete}`);
+      }
+    },
+    []
+  );
+
+  const handleDeleteCurrentNote = useCallback(async () => {
+    const id = selectedNoteIdRef.current;
+    if (!id) return;
+    await handleDeleteNoteById(id);
+  }, [handleDeleteNoteById]);
+
+  const handleMoveNote = useCallback(
+    async (noteId: string, targetNotebookId: string) => {
+      if (!auth.currentUser) return;
+      const safeNbId =
+        targetNotebookId && notebooks.some((nb) => nb.id === targetNotebookId)
+          ? targetNotebookId
+          : '';
+      if (selectedNoteIdRef.current === noteId) {
+        const updated = { ...draftRef.current, notebookId: safeNbId };
+        draftRef.current = updated;
+        setDraft(updated);
+      }
+      const writePromise = updateDoc(doc(db, 'notes', noteId), {
+        notebookId: safeNbId,
+        updatedAt: serverTimestamp(),
+      });
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        writePromise.catch((err) => {
+          setBanner({ message: getStrings().errSyncMoveNote });
+          handleFirestoreError(err, OperationType.UPDATE, `notes/${noteId}`);
+        });
+        return;
+      }
+      try {
+        await writePromise;
+      } catch (err) {
+        setBanner({ message: getStrings().errMoveNote });
+        handleFirestoreError(err, OperationType.UPDATE, `notes/${noteId}`);
+      }
+    },
+    [notebooks]
+  );
+
+  const handleTogglePinNote = useCallback(async (noteId: string, pinned: boolean) => {
+    if (!auth.currentUser) return;
+    if (selectedNoteIdRef.current === noteId) {
+      const updated = { ...draftRef.current, pinned };
+      draftRef.current = updated;
+      setDraft(updated);
+    }
+    const writePromise = updateDoc(doc(db, 'notes', noteId), {
+      pinned,
+      updatedAt: serverTimestamp(),
+    });
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      writePromise.catch((err) => {
+        setBanner({ message: getStrings().errSyncTogglePin });
+        handleFirestoreError(err, OperationType.UPDATE, `notes/${noteId}`);
       });
       return;
     }
-
     try {
-      await delPromise;
-      resetLocal();
+      await writePromise;
     } catch (err) {
-      setBanner({ message: getStrings().errDeleteNote });
-      handleFirestoreError(err, OperationType.DELETE, `notes/${idToDelete}`);
+      setBanner({ message: getStrings().errTogglePin });
+      handleFirestoreError(err, OperationType.UPDATE, `notes/${noteId}`);
     }
   }, []);
 
@@ -497,7 +610,6 @@ export const App: React.FC = () => {
       });
 
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
-        setActiveFilter({ type: 'folder', id: newRef.id });
         writePromise.catch((err) => {
           setBanner({ message: getStrings().errSyncCreateFolder });
           handleFirestoreError(err, OperationType.CREATE, `folders/${newRef.id}`);
@@ -507,7 +619,6 @@ export const App: React.FC = () => {
 
       try {
         await writePromise;
-        setActiveFilter({ type: 'folder', id: newRef.id });
       } catch (err) {
         setBanner({ message: getStrings().errCreateFolder });
         handleFirestoreError(err, OperationType.CREATE, `folders/${newRef.id}`);
@@ -546,8 +657,8 @@ export const App: React.FC = () => {
           ? target.parentId
           : '';
 
-      if (activeFilter.type === 'folder' && activeFilter.id === id) {
-        setActiveFilter(
+      if (shelfLocation.type === 'folder' && shelfLocation.id === id) {
+        setShelfLocation(
           fallbackParent ? { type: 'folder', id: fallbackParent } : { type: 'all' }
         );
       }
@@ -587,7 +698,7 @@ export const App: React.FC = () => {
         handleFirestoreError(err, OperationType.DELETE, `folders/${id}`);
       }
     },
-    [activeFilter, folders, notebooks]
+    [folders, notebooks, shelfLocation]
   );
 
   // Notebook CRUD
@@ -609,7 +720,6 @@ export const App: React.FC = () => {
       });
 
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
-        setActiveFilter({ type: 'notebook', id: newNbRef.id });
         writePromise.catch((err) => {
           setBanner({ message: getStrings().errSyncCreateNotebook });
           handleFirestoreError(err, OperationType.CREATE, `notebooks/${newNbRef.id}`);
@@ -619,7 +729,6 @@ export const App: React.FC = () => {
 
       try {
         await writePromise;
-        setActiveFilter({ type: 'notebook', id: newNbRef.id });
       } catch (err) {
         setBanner({ message: getStrings().errCreateNotebook });
         handleFirestoreError(err, OperationType.CREATE, `notebooks/${newNbRef.id}`);
@@ -689,8 +798,13 @@ export const App: React.FC = () => {
         draftRef.current = cleanedDraft;
         setDraft(cleanedDraft);
       }
-      if (activeFilter.type === 'notebook' && activeFilter.id === id) {
-        setActiveFilter({ type: 'all' });
+      if (shelfLocation.type === 'notebook' && shelfLocation.id === id) {
+        const nb = notebooks.find((item) => item.id === id);
+        setShelfLocation(
+          nb?.folderId && folders.some((f) => f.id === nb.folderId)
+            ? { type: 'folder', id: nb.folderId }
+            : { type: 'all' }
+        );
       }
 
       const batch = writeBatch(db);
@@ -719,7 +833,7 @@ export const App: React.FC = () => {
         handleFirestoreError(err, OperationType.DELETE, `notebooks/${id}`);
       }
     },
-    [activeFilter, notes]
+    [folders, notebooks, notes, shelfLocation]
   );
 
   // Backup & Restore
@@ -953,92 +1067,30 @@ export const App: React.FC = () => {
     [ensureSignedInUser, folders, notebooks, notes]
   );
 
-  const notebooksById = useMemo(
-    () => Object.fromEntries(notebooks.map((nb) => [nb.id, nb])),
-    [notebooks]
-  );
+  const hasUnsavedDraftContent =
+    !selectedNoteId &&
+    (Boolean(draft.title.trim()) ||
+      Boolean(draft.content.trim()) ||
+      draft.checklist.length > 0 ||
+      draft.pages.length > 1 ||
+      draft.pages.some((p) => p.strokes.length > 0 || Boolean(p.bgAssetId)));
 
-  const foldersById = useMemo(
-    () => Object.fromEntries(folders.map((f) => [f.id, f])),
-    [folders]
-  );
-
-  const noteCounts = useMemo(() => {
-    const byNotebook: Record<string, number> = {};
-    const byFolder: Record<string, number> = {};
-    let pinned = 0;
-    let unfiled = 0;
-
-    for (const n of notes) {
-      if (n.pinned) pinned += 1;
-      if (!n.notebookId) {
-        unfiled += 1;
-      } else {
-        byNotebook[n.notebookId] = (byNotebook[n.notebookId] || 0) + 1;
-      }
+  const editorBackLabel = useMemo(() => {
+    if (shelfLocation.type === 'notebook') {
+      const nb = notebooks.find((n) => n.id === shelfLocation.id);
+      return nb ? nb.name : t.shelfTabAll;
     }
-
-    for (const f of folders) {
-      const desc = collectDescendantFolderIds(f.id, folders);
-      let sum = 0;
-      for (const nb of notebooks) {
-        if (nb.folderId && desc.has(nb.folderId)) {
-          sum += byNotebook[nb.id] || 0;
-        }
-      }
-      byFolder[f.id] = sum;
+    if (shelfLocation.type === 'folder') {
+      const fl = folders.find((f) => f.id === shelfLocation.id);
+      return fl ? fl.name : t.shelfTabAll;
     }
-
-    return { all: notes.length, pinned, unfiled, byNotebook, byFolder };
-  }, [folders, notebooks, notes]);
-
-  const filteredNotes = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    let folderAllowedNotebooks: Set<string> | null = null;
-    if (activeFilter.type === 'folder') {
-      const descFolders = collectDescendantFolderIds(activeFilter.id, folders);
-      folderAllowedNotebooks = new Set(
-        notebooks
-          .filter((nb) => nb.folderId && descFolders.has(nb.folderId))
-          .map((nb) => nb.id)
-      );
-    }
-
-    return notes.filter((n) => {
-      if (activeFilter.type === 'pinned' && !n.pinned) return false;
-      if (activeFilter.type === 'unfiled' && n.notebookId) return false;
-      if (activeFilter.type === 'notebook' && n.notebookId !== activeFilter.id) {
-        return false;
-      }
-      if (
-        folderAllowedNotebooks &&
-        (!n.notebookId || !folderAllowedNotebooks.has(n.notebookId))
-      ) {
-        return false;
-      }
-      if (!q) return true;
-      return (
-        n.title.toLowerCase().includes(q) ||
-        n.content.toLowerCase().includes(q) ||
-        n.checklistJson.toLowerCase().includes(q)
-      );
-    });
-  }, [notes, activeFilter, searchQuery, folders, notebooks]);
-
-  const activeHeading = useMemo(() => {
-    if (activeFilter.type === 'all') return t.allNotes;
-    if (activeFilter.type === 'pinned') return t.pinnedNotes;
-    if (activeFilter.type === 'unfiled') return t.quickNotes;
-    if (activeFilter.type === 'folder') return foldersById[activeFilter.id]?.name || t.folderFallback;
-    return notebooksById[activeFilter.id]?.name || t.notebookFallback;
-  }, [activeFilter, foldersById, notebooksById, t]);
+    if (shelfLocation.type === 'pdfs') return t.shelfTabPdfs;
+    if (shelfLocation.type === 'pinned') return t.shelfTabPinned;
+    return t.shelfTabAll;
+  }, [folders, notebooks, shelfLocation, t]);
 
   return (
-    <div
-      className={`app-shell ${focusMode ? 'focus-mode' : ''} ${
-        mobileShowEditor ? 'mobile-editor-open' : 'mobile-list-open'
-      }`}
-    >
+    <div className="app-shell">
       {(!isOnline || (user && hasPendingSync)) && (
         <div className={`offline-status-banner ${isOnline ? 'syncing' : ''}`} role="status">
           {!isOnline ? (
@@ -1083,26 +1135,25 @@ export const App: React.FC = () => {
         </div>
       )}
 
-      <div className="workspace-grid">
-        <div className={`sidebar-slot ${drawerOpen ? 'drawer-open' : ''}`}>
-          {drawerOpen && (
-            <div
-              className="drawer-scrim"
-              onClick={() => setDrawerOpen(false)}
-              aria-hidden="true"
-            />
-          )}
-          <Sidebar
+      <div className="single-view-stage">
+        {view === 'library' ? (
+          <LibraryShelf
             user={user}
             folders={folders}
             notebooks={notebooks}
-            noteCounts={noteCounts}
-            activeFilter={activeFilter}
+            notes={notes}
+            location={shelfLocation}
+            searchQuery={searchQuery}
             theme={theme}
-            onSelectFilter={(filter) => {
-              setActiveFilter(filter);
-              setMobileShowEditor(false);
-            }}
+            hasUnsavedDraftContent={hasUnsavedDraftContent}
+            unsavedDraft={draft}
+            importingMessage={importingMessage}
+            onNavigate={setShelfLocation}
+            onSearchChange={setSearchQuery}
+            onOpenNote={handleOpenNote}
+            onResumeUnsavedDraft={() => setView('editor')}
+            onCreateNewNote={handleCreateNewNote}
+            onImportPdfFile={handleImportPdfFromLibrary}
             onCreateFolder={handleCreateFolder}
             onRenameFolder={handleRenameFolder}
             onDeleteFolder={handleDeleteFolder}
@@ -1110,42 +1161,30 @@ export const App: React.FC = () => {
             onRenameNotebook={handleRenameNotebook}
             onMoveNotebook={handleMoveNotebook}
             onDeleteNotebook={handleDeleteNotebook}
+            onMoveNote={handleMoveNote}
+            onTogglePinNote={handleTogglePinNote}
+            onDeleteNoteById={handleDeleteNoteById}
             onChangeTheme={setTheme}
             onOpenInstallGuide={() => setInstallModalOpen(true)}
             onOpenBackupModal={() => setBackupModalOpen(true)}
             onSignIn={() => void ensureSignedInUser()}
             onSignOut={() => void signOutAccount()}
-            closeMobileDrawer={() => setDrawerOpen(false)}
           />
-        </div>
-
-        <NoteList
-          heading={activeHeading}
-          notes={filteredNotes}
-          notebooksById={notebooksById}
-          selectedNoteId={selectedNoteId}
-          searchQuery={searchQuery}
-          isSignedIn={Boolean(user)}
-          onSearchChange={setSearchQuery}
-          onSelectNote={handleSelectNote}
-          onCreateNewNote={() => void handleCreateNewNote()}
-          onOpenSidebarDrawer={() => setDrawerOpen(true)}
-        />
-
-        <NoteEditor
-          draft={draft}
-          isExistingNote={Boolean(selectedNoteId)}
-          isSignedIn={Boolean(user)}
-          saveStatus={saveStatus}
-          notebooks={notebooks}
-          theme={theme}
-          focusMode={focusMode}
-          onChangeDraft={handleChangeDraft}
-          onSaveNow={handleSaveNow}
-          onDeleteNote={handleDeleteNote}
-          onToggleFocusMode={() => setFocusMode((v) => !v)}
-          onBackToList={() => setMobileShowEditor(false)}
-        />
+        ) : (
+          <NoteEditor
+            draft={draft}
+            isExistingNote={Boolean(selectedNoteId)}
+            isSignedIn={Boolean(user)}
+            saveStatus={saveStatus}
+            notebooks={notebooks}
+            theme={theme}
+            backLabel={editorBackLabel}
+            onChangeDraft={handleChangeDraft}
+            onSaveNow={handleSaveNow}
+            onDeleteNote={handleDeleteCurrentNote}
+            onBackToList={handleBackToLibrary}
+          />
+        )}
       </div>
 
       <IpadInstallModal
@@ -1157,14 +1196,7 @@ export const App: React.FC = () => {
         open={backupModalOpen}
         notebookCount={notebooks.length}
         noteCount={notes.length}
-        hasUnsavedDraftContent={
-          !selectedNoteId &&
-          (Boolean(draft.title.trim()) ||
-            Boolean(draft.content.trim()) ||
-            draft.checklist.length > 0 ||
-            draft.pages.length > 1 ||
-            draft.pages.some((p) => p.strokes.length > 0 || Boolean(p.bgAssetId)))
-        }
+        hasUnsavedDraftContent={hasUnsavedDraftContent}
         onClose={() => setBackupModalOpen(false)}
         onExportFullBackup={handleExportFullBackup}
         onExportPlainText={handleBackupAll}

@@ -3,8 +3,6 @@ import {
   Star,
   Trash2,
   Save,
-  Maximize2,
-  Minimize2,
   ChevronLeft,
   ChevronRight,
   Printer,
@@ -57,11 +55,10 @@ interface NoteEditorProps {
   saveStatus: 'idle' | 'dirty' | 'saving' | 'saved' | 'offline-saved';
   notebooks: Notebook[];
   theme: ThemeMode;
-  focusMode: boolean;
+  backLabel: string;
   onChangeDraft: (patch: Partial<NoteDraft>) => void;
   onSaveNow: () => Promise<void>;
   onDeleteNote: () => Promise<void>;
-  onToggleFocusMode: () => void;
   onBackToList: () => void;
 }
 
@@ -72,11 +69,10 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
   saveStatus,
   notebooks,
   theme,
-  focusMode,
+  backLabel,
   onChangeDraft,
   onSaveNow,
   onDeleteNote,
-  onToggleFocusMode,
   onBackToList,
 }) => {
   const { t, toggleLocale } = useI18n();
@@ -442,21 +438,13 @@ export const NoteEditor: React.FC<NoteEditorProps> = ({
         <div className="toolbar-left">
           <button
             type="button"
-            className="icon-btn back-list-btn"
+            className="editor-back-pill"
             onClick={onBackToList}
-            aria-label={t.backToList}
+            title={t.shelfBackTo(backLabel)}
+            aria-label={t.shelfBackTo(backLabel)}
           >
-            <ChevronLeft size={20} />
-          </button>
-
-          <button
-            type="button"
-            className="icon-btn desktop-focus-btn"
-            onClick={onToggleFocusMode}
-            title={focusMode ? t.showSidebar : t.focusWriting}
-            aria-label={focusMode ? t.showSidebar : t.focusWriting}
-          >
-            {focusMode ? <Minimize2 size={18} /> : <Maximize2 size={18} />}
+            <ChevronLeft size={17} />
+            <span>{backLabel}</span>
           </button>
 
           <div className="notebook-select-pill">
